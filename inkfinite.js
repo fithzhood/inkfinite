@@ -21,8 +21,8 @@ const EDGE_MAX_SPEED = 14;   // max scroll pixels/frame
 const TAP_HIT_R      = 14;   // touch hit radius (screen px)
 let   shapeIdSeq  = 0;
 
-const DARK_PALETTE  = ['#FFFFFF','#FF4444','#55BBFF','#88FF88','#FFEE44','#FF44FF'];
-const LIGHT_PALETTE = ['#111111','#CC0000','#0055AA','#228822','#AA8800','#990099'];
+const DARK_PALETTE  = ['#FFFFFF','#FF4444','#55BBFF','#7BB850','#FFEE44','#CF5A99'];
+const LIGHT_PALETTE = ['#111111','#CC0000','#0055AA','#7BB850','#AA8800','#CF5A99'];
 const HL_PALETTE    = ['#FFF000','#4DFFF3','#FF66B2','#66FF88','#FF9900'];
 
 // ─── Tab state ───────────────────────────────────────────────────────────────
@@ -2903,3 +2903,37 @@ repositionPanels();
 updateZoomLabel();
 
 
+
+// ─── Tocchi più generosi sui pulsanti ────────────────────────────────────────
+// Sul tablet un tocco col dito si sposta spesso di qualche pixel: se finisce
+// fuori dal pulsante, il browser manda il click al pannello e il pulsante non
+// risponde. Qui il click parte al rilascio se il dito è rimasto entro SLOP px
+// dal punto in cui è sceso, e il click nativo che eventualmente segue viene
+// scartato, così l'azione non parte due volte.
+(function tapAssist() {
+  const SEL = 'button, .ccp-swatch';
+  const SLOP = 24;
+  let down = null, fired = null;
+  window.addEventListener('pointerdown', e => {
+    const el = e.button === 0 && e.target.closest ? e.target.closest(SEL) : null;
+    down = el && !el.disabled ? { el, id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+  }, true);
+  window.addEventListener('pointercancel', () => { down = null; }, true);
+  window.addEventListener('pointerup', e => {
+    const d = down; down = null;
+    if (!d || d.id !== e.pointerId || !d.el.isConnected) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > SLOP) return;
+    fired = { el: d.el, t: performance.now() };
+    d.el.click();
+  }, true);
+  window.addEventListener('click', e => {
+    const f = fired;
+    if (!e.isTrusted || !f) return;
+    fired = null;
+    if (performance.now() - f.t > 700) return;
+    if (f.el.contains(e.target) || e.target.contains(f.el)) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }
+  }, true);
+})();

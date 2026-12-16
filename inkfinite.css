@@ -411,3 +411,10 @@ html, body {
 }
 /* Panels stay hidden until the script has put them in place (no jump at startup) */
 body:not(.panels-ready) .panel { visibility: hidden; }
+
+/* Area di tocco un po' più larga del disegno del pulsante: copre gli spazi
+   fra un pulsante e l'altro, dove prima il tocco andava perso. */
+.tb-btn::after, .fm-item::after, .color-slot::after {
+  content: ''; position: absolute; inset: -3px;
+}
+.fm-item, .color-slot { position: relative; }
