@@ -1067,7 +1067,7 @@ window.Voce = (function () {
     return { k: Math.sqrt(m2), T: z => { const x = z.x - a.x, y = a.y - z.y; return { x: A.x + p * x - q * y, y: A.y + p * y + q * x }; },
              inv: w => { const x = w.x - A.x, y = w.y - A.y; return { x: a.x + (p * x + q * y) / m2, y: a.y - (p * y - q * x) / m2 }; } };
   }
-  const NOMI_FORME = { circle: 'cerchio', ellipse: 'ellisse', text: 'scritta', line: 'linea', arrow: 'freccia', rect: 'rettangolo', roundedRect: 'rettangolo' };
+  const NOMI_FORME = { circle: 'cerchio', ellipse: 'ellisse', text: 'scritta', line: 'linea', arrow: 'freccia', rect: 'rettangolo', roundedRect: 'rettangolo', square: 'quadrato', cube: 'cubo', cuboid: 'parallelepipedo', prism: 'prisma', pyramid: 'piramide', cone: 'cono', cylinder: 'cilindro', sphere: 'sfera' };
   // Quando un segno è stato visto la prima volta: i tratti fatti fra una richiesta e l'altra stanno insieme
   // (una riga scritta di seguito), quelli fatti in momenti diversi no (le mosse di una partita)
   const epoca = new WeakMap();

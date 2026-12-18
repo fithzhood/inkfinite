@@ -14,7 +14,8 @@ const MAX_CUSTOM  = 5;
 const DBL_TAP_MS  = 400;
 
 const HALF_GRID   = GRID_SIZE / 2;  // 20px snap for shapes
-const SHAPE_TOOLS  = new Set(['line','dashedLine','arrow','rect','square','roundedRect','circle','ellipse','goniometric','regularPolygon','rightTriangle','polygon','cartesian','cartesianQ1','cartesianQ12']);
+const SHAPE_TOOLS  = new Set(['line','dashedLine','arrow','rect','square','roundedRect','circle','ellipse','goniometric','regularPolygon','rightTriangle','polygon','cartesian','cartesianQ1','cartesianQ12','cube','cuboid','prism','pyramid','cone','cylinder','sphere']);
+const SOLIDI = new Set(['cube','cuboid','prism','pyramid','cone','cylinder','sphere']);
 const ERASER_TOOLS = new Set(['pointEraser','lassoEraser']);
 const EDGE_ZONE      = 60;   // px from edge to start auto-scroll
 const EDGE_MAX_SPEED = 14;   // max scroll pixels/frame
@@ -505,6 +506,22 @@ function renderShape(s, pieno) {
       break;
     }
 
+    case 'cube': case 'cuboid': case 'prism': case 'pyramid': case 'cone': case 'cylinder': case 'sphere': {
+      const [o, a, , b] = s.v, ux = a.x - o.x, uy = a.y - o.y, wx = b.x - o.x, wy = b.y - o.y;
+      const W = Math.hypot(ux, uy), H = Math.hypot(wx, wy), lw = ctx.lineWidth;
+      if (W < 1 || H < 1) break;
+      for (const l of solidoLinee(s.type, W, H)) {
+        ctx.beginPath();
+        l.p.forEach(([u, w], i) => { const x = o.x + u * ux + w * wx, y = o.y + u * uy + w * wy; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+        if (l.chiusa) ctx.closePath();
+        ctx.lineWidth = l.nascosta ? lw * 0.7 : lw;
+        ctx.setLineDash(l.nascosta ? [lw * 3.5, lw * 3.5] : []);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      break;
+    }
+
     case 'text': {
       ctx.save();
       ctx.font = `${s.peso || ''} ${s.fontSize}px ${s.font || 'system-ui,-apple-system,sans-serif'}`;
@@ -518,6 +535,54 @@ function renderShape(s, pieno) {
     }
   }
   ctx.restore();
+}
+
+// Solidi: v = i quattro angoli del riquadro. Le linee si calcolano nel quadrato 0..1 (u a destra, w in giù)
+// e seguono il riquadro quando lo si sposta, allarga o ruota. Gli spigoli nascosti sono tratteggiati.
+function solidoLinee(tipo, W, H) {
+  const out = [], riga = (p, nascosta, chiusa) => out.push({ p, nascosta, chiusa });
+  const arco = (cx, cy, a, b, t0, t1) => { const p = []; for (let i = 0; i <= 36; i++) { const t = (t0 + (t1 - t0) * i / 36) * Math.PI / 180; p.push([cx + a * Math.cos(t), cy + b * Math.sin(t)]); } return p; };
+  if (tipo === 'sphere') {
+    riga(arco(.5, .5, .5, .5, 0, 360), false, true);
+    riga(arco(.5, .5, .5, .16, 0, 180)); riga(arco(.5, .5, .5, .16, 180, 360), true);
+    return out;
+  }
+  if (tipo === 'cylinder' || tipo === 'cone') {
+    const e = Math.min(0.15 * W, 0.25 * H) / H;                    // semiasse verticale delle basi
+    if (tipo === 'cylinder') {
+      riga(arco(.5, e, .5, e, 0, 360), false, true);
+      riga(arco(.5, 1 - e, .5, e, 0, 180)); riga(arco(.5, 1 - e, .5, e, 180, 360), true);
+      riga([[0, e], [0, 1 - e]]); riga([[1, e], [1, 1 - e]]);
+    } else {
+      const s = Math.min(0.9, e / (1 - e)), g = Math.asin(s) * 180 / Math.PI;   // dove i lati toccano la base
+      const x = 0.5 * Math.sqrt(1 - s * s), y = 1 - e - e * s;
+      riga(arco(.5, 1 - e, .5, e, -g, 180 + g)); riga(arco(.5, 1 - e, .5, e, 180 + g, 360 - g), true);
+      riga([[.5 - x, y], [.5, 0], [.5 + x, y]]);
+    }
+    return out;
+  }
+  // Poliedri in assonometria: uno spigolo è nascosto se tutte le facce che lo toccano guardano indietro
+  const T = [], F = [], giro = n => Array.from({ length: n }, (_, i) => i);
+  if (tipo === 'cube' || tipo === 'cuboid') {
+    const z = tipo === 'cube' ? 1 : 0.65 * Math.min(W, H), x = tipo === 'cube' ? 1 : W - 0.42 * z, y = tipo === 'cube' ? 1 : H - 0.3 * z;
+    T.push([0, 0, 0], [x, 0, 0], [x, 0, z], [0, 0, z], [0, y, 0], [x, y, 0], [x, y, z], [0, y, z]);
+    F.push([0, 1, 5, 4], [1, 2, 6, 5], [4, 5, 6, 7], [3, 2, 1, 0], [2, 3, 7, 6], [3, 0, 4, 7]);
+  } else {
+    const n = tipo === 'pyramid' ? 4 : 3, h = 2.8, da = n === 4 ? 45 : 100;
+    giro(n).forEach(i => { const t = (da + 360 * i / n) * Math.PI / 180; T.push([1.5 * Math.cos(t), 0, 1.5 * Math.sin(t)]); });
+    F.push(giro(n).map(i => n - 1 - i));
+    if (tipo === 'pyramid') { T.push([0, h, 0]); giro(n).forEach(i => F.push([i, (i + 1) % n, n])); }
+    else { giro(n).forEach(i => T.push([T[i][0], h, T[i][2]])); F.push(giro(n).map(i => n + i)); giro(n).forEach(i => F.push([i, (i + 1) % n, n + (i + 1) % n, n + i])); }
+  }
+  const p = T.map(([x, y, z]) => [x + z * 0.42, y + z * 0.3]), lati = new Map();
+  for (const f of F) {
+    const davanti = f.reduce((s, i, k) => { const q = p[f[(k + 1) % f.length]]; return s + p[i][0] * q[1] - q[0] * p[i][1]; }, 0) > 0;
+    f.forEach((i, k) => { const j = f[(k + 1) % f.length], c = Math.min(i, j) + ',' + Math.max(i, j); lati.set(c, lati.get(c) || davanti); });
+  }
+  const xs = p.map(q => q[0]), ys = p.map(q => q[1]), x0 = Math.min(...xs), y1 = Math.max(...ys), w = Math.max(...xs) - x0 || 1, h = y1 - Math.min(...ys) || 1;
+  const q = p.map(([x, y]) => [(x - x0) / w, (y1 - y) / h]);
+  for (const [c, vista] of lati) { const [i, j] = c.split(',').map(Number); riga([q[i], q[j]], !vista); }
+  return out;
 }
 
 // Draw in-progress polygon: vertices so far + line to current cursor + close indicator
@@ -614,6 +679,14 @@ function buildShape(tool, start, end) {
     }
     case 'goniometric':
       return { ...base, cx: start.x, cy: start.y, rp: end };
+    case 'cube': case 'cuboid': case 'prism': case 'pyramid': case 'cone': case 'cylinder': case 'sphere': {
+      let w = Math.abs(end.x - start.x), h = Math.abs(end.y - start.y);
+      if (tool === 'sphere') w = h = Math.max(w, h);
+      if (tool === 'cube') { const l = Math.max(w / 1.42, h / 1.3); w = l * 1.42; h = l * 1.3; }   // tre spigoli uguali
+      if (w < 2 || h < 2) return null;
+      const x = end.x < start.x ? start.x - w : start.x, y = end.y < start.y ? start.y - h : start.y;
+      return { ...base, v: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }] };
+    }
     case 'cartesian': {
       // origin at start, symmetric axes in all 4 directions
       const xl = Math.abs(end.x - start.x), xr = xl;
@@ -2110,6 +2183,9 @@ function openShapesPanel() {
   if (edge==='left')   { panel.style.left=(br.right+8)+'px'; panel.style.top=Math.max(8,br.top)+'px'; }
   if (edge==='top')    { panel.style.top=(br.bottom+8)+'px'; panel.style.left=Math.max(8,br.left)+'px'; }
   if (edge==='bottom') { panel.style.bottom=(window.innerHeight-br.top+8)+'px'; panel.style.left=Math.max(8,br.left)+'px'; }
+  const pr = panel.getBoundingClientRect();          // il pannello resta tutto dentro lo schermo
+  if (edge!=='bottom' && pr.bottom > window.innerHeight-8) panel.style.top=Math.max(8,window.innerHeight-8-pr.height)+'px';
+  if ((edge==='top'||edge==='bottom') && pr.right > window.innerWidth-8) panel.style.left=Math.max(8,window.innerWidth-8-pr.width)+'px';
   shapesPanelOpen = true;
 }
 function closeShapesPanel() {
