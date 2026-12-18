@@ -389,12 +389,8 @@ window.Voce = (function () {
     return z;
   }
   function ostacoli(ric) {
-    const t = ric.t;
-    const i0 = coda.map(o => o.t === t && o.tipo === 'pulisci').lastIndexOf(true);
-    const mie = coda.slice(i0 + 1).filter(o => o.t === t);
-    const out = mie.filter(o => o.forme).map(o => o.r);
-    if (i0 >= 0) return out;                                       // sta per essere pulita
-    const via = new Set(mie.filter(o => o.tipo === 'togli').map(o => o.n));
+    const t = ric.t, out = [...domani(t).bl.values()];              // un blocco di Claude occupa tutto il suo riquadro, lì dove sarà a coda finita
+    if (coda.some(o => o.t === t && o.tipo === 'pulisci')) return out;   // sta per essere pulita
     for (const s of [...t.strokes, ...t.highlighters]) {           // a pezzi: un tratto lungo non blocca tutto il suo riquadro
       const attorno = s.seq > ric.seq0 ? ric.m.fs * 2.5 : 0;       // qui si sta scrivendo adesso: più distanza
       for (let i = 0; i < s.points.length; i += 8) {
@@ -403,9 +399,7 @@ window.Voce = (function () {
         out.push(largo(r, s.width / 2 + attorno));
       }
     }
-    const bl = new Map();                                          // un blocco di Claude occupa tutto il suo riquadro
-    for (const s of t.shapes) if (!s.bl) out.push(riquadro([s])); else if (!via.has(s.bl)) bl.set(s.bl, [...(bl.get(s.bl) || []), s]);
-    for (const f of bl.values()) out.push(riquadro(f));
+    for (const s of t.shapes) if (!s.bl) out.push(riquadro([s]));
     return out;
   }
   // Ingombro dell'ultima richiesta disegnata: quella nuova si mette lì vicino
@@ -465,9 +459,9 @@ window.Voce = (function () {
   }
   // Il posto libero più vicino a (x, y): per i blocchi cambiati o spostati
   // gia: dov'era il blocco; a quello che già copriva resta sovrapposto
-  function pressoA(ric, w, h, x, y, gia) {
-    const m = ric.m, ost = ostacoli(ric).filter(r => !gia || !tocca(r, gia)).map(r => largo(r, m.gap * 0.4)), ok = (x, y) => libero({ x0: x, y0: y, x1: x + w, y1: y + h }, ost);
-    if (ok(x, y)) return { x, y };
+  function pressoA(ric, w, h, x, y, gia, attorno) {
+    const m = ric.m, ost = (attorno || ostacoli(ric).filter(r => !gia || !tocca(r, gia))).map(r => largo(r, m.gap * 0.4)), ok = (x, y) => libero({ x0: x, y0: y, x1: x + w, y1: y + h }, ost);
+    if (ok(x, y) && (gia || libero({ x0: x, y0: y, x1: x + w, y1: y + h }, m.v.pannelli))) return { x, y };
     let meglio = null, minimo = Infinity;
     const p = m.fs * 0.5;
     for (let b = m.v.y0; b + h <= m.v.y1 + 1; b += p) for (let a = m.v.x0; a + w <= m.v.x1 + 1; a += p) {
@@ -475,6 +469,18 @@ window.Voce = (function () {
       if (c < minimo && ok(a, b) && libero({ x0: a, y0: b, x1: a + w, y1: b + h }, m.v.pannelli)) { minimo = c; meglio = { x: a, y: b }; }
     }
     return meglio;
+  }
+  // Fra i pannelli in alto e quelli in basso, per chi sta fra x0 e x1
+  function fascia(m, x0, x1) {
+    const v = m.v;
+    let su = v.y0, giu = v.y1;
+    for (const p of v.pannelli) if (p.x0 < x1 && p.x1 > x0) { if ((p.y0 + p.y1) / 2 < v.cy) su = Math.max(su, p.y1 + m.gap); else giu = Math.min(giu, p.y0 - m.gap); }
+    return { su, giu };
+  }
+  // Tutta la lavagna scende di quanto serve a far stare qualcosa in cima
+  function scendi(ric, dy) {
+    const g = gruppo(ric.t, [], true);
+    if (g.r && dy > 0.5) accoda({ tipo: 'trasla', t: ric.t, ric, bl: g.bl, mano: new Set(g.mano), dx: 0, dy });
   }
   // Dopo una figura il resto va alla sua destra, se c'è posto; altrimenti sotto
   function affianca(ric, q) {
@@ -539,6 +545,9 @@ window.Voce = (function () {
       for (const z of coda) if (z.mano) z.mano = new Set([...z.mano].map(s => nuovo.get(s) || s));
       for (const g of o.ric.segni || []) if (g.items.some(s => nuovo.has(s))) { g.items = g.items.map(s => nuovo.get(s) || s); g.r = { x0: g.r.x0 + o.dx, y0: g.r.y0 + o.dy, x1: g.r.x1 + o.dx, y1: g.r.y1 + o.dy }; }
       if (t === tab()) itemsChanged(null);
+    } else if (o.tipo === 'zoom') {                                // il punto (wx; wy) della pagina resta dov'è sullo schermo
+      const tr = t.transform, sx = o.wx * tr.scale + tr.tx, sy = o.wy * tr.scale + tr.ty, ns = tr.scale * o.k;
+      if (t === tab()) applyZoom(ns, sx, sy); else { tr.tx = sx - o.wx * ns; tr.ty = sy - o.wy * ns; tr.scale = ns; }
     } else if (o.tipo === 'toglimano') {
       annullabile(o.ric);
       if (t === tab() && sel.items) clearSelection();
@@ -617,7 +626,7 @@ window.Voce = (function () {
   }
 
   // ─── Comandi ───────────────────────────────────────────────────────────────
-  const COMANDO = new RegExp(`^(titolo|testo|formula|passo|triangolo|${Object.keys(F.DISEGNI).join('|')}|cambia|colore|font|grandezza|opacita|livello|sposta|allinea|stile|penna|sfondo|pannelli|togli|evidenzia|pulisci|chiedi|niente)(?:\\s+(.*))?$`);
+  const COMANDO = new RegExp(`^(titolo|testo|formula|passo|triangolo|${Object.keys(F.DISEGNI).join('|')}|cambia|colore|font|grandezza|opacita|livello|sposta|allinea|disponi|stile|penna|sfondo|pannelli|togli|evidenzia|pulisci|chiedi|niente)(?:\\s+(.*))?$`);
   const PULISCI = /pulisc|pulit|(?:cancell\w*|togli|leva|via)\s+(?:tutt|la\s+(?:lavagna|pagina))|ricominc|svuot|azzer/i;
 
   function comando(ric, riga) {
@@ -666,38 +675,116 @@ window.Voce = (function () {
 
     // Un pezzo da muovere: i blocchi nominati con ciò che portano con sé, più i segni a mano nominati
     const pezzo = (nums, tutto, segni) => {
-      const g = gruppo(t, nums, tutto), mano = new Set([...g.mano, ...segni.flatMap(z => z.items)]), rr = [...(g.r ? [g.r] : []), ...segni.map(z => z.r)];
+      const d = domani(t), g = gruppo(t, nums, tutto, d), mano = new Set([...g.mano, ...segni.flatMap(z => z.items)]), rr = [...(g.r ? [g.r] : []), ...segni.map(z => segnoDomani(z, d))];
       return { bl: g.bl, mano, r: rr.length ? unione(rr) : null };
     };
-    if (nome === 'sposta') {                                       // più cose, o un blocco con altro sopra: si muovono insieme, disposte come sono
+    const trasla = (p, dx, dy) => { if (Math.abs(dx) + Math.abs(dy) > 0.01) accoda({ tipo: 'trasla', t, ric, bl: p.bl, mano: p.mano, dx, dy }); };
+    // Ogni cosa nominata è un pezzo rigido: un blocco con quello che porta con sé, o un segno a mano
+    const pezzi = b => {
+      const d = domani(t), presi = new Set(b.segni.flatMap(z => z.items)), visti = new Set(), out = [];
+      const figli = n => /\sdentro=#?\d/.test(d.desc.get(n) || '') ? 1 : 0;
+      for (const n of (b.tutto ? [...d.bl.keys()] : b.nums).sort((x, y) => figli(x) - figli(y))) {   // prima chi porta, poi chi è portato
+        if (visti.has(n)) continue;
+        const p = pezzo([n], false, []);
+        if (!p.r) continue;
+        p.bl.forEach(k => visti.add(k)); presi.forEach(z => p.mano.delete(z));
+        p.titolo = /^titolo\b/.test(d.desc.get(n) || ''); p.n = n;
+        out.push(p);
+      }
+      const portati = new Set(out.flatMap(p => [...p.mano]));
+      for (const z of b.tutto ? segniDi(ric).filter(z => !z.items.some(i => portati.has(i))) : b.segni) { const p = pezzo([], false, [z]); if (p.r) out.push(p); }
+      return b.tutto ? out : [...b.nums.map(n => out.find(p => p.n === n)), ...out.filter(p => !p.n)].filter((p, i, v) => p && v.indexOf(p) === i);   // nell'ordine in cui sono stati nominati
+    };
+    if (nome === 'sposta') {                                       // quello che è nominato si muove insieme, disposto com'è
       const b = bersagli(ric, arg), di = b.resto.match(/di=\s*"?(-?[\d.,]+)\s*;\s*(-?[\d.,]+)/);
       if (!b.tutto && !b.segni.length && b.nums.length === 1 && ric.mossi && ric.mossi.has(b.nums[0])) return;   // si è già mosso col suo gruppo
       const g = pezzo(b.nums, b.tutto, b.segni);
-      if (g.r && (b.tutto || di || b.segni.length || g.bl.size > 1 || g.mano.size)) {
-        const u = (ric.pag || foglio(t)).k, num = z => parseFloat(z.replace(',', '.'));
-        const { x, y } = di ? { x: g.r.x0 + num(di[1]) * u, y: g.r.y0 - num(di[2]) * u } : meta(ric, g.r, b.resto, b.segni.length > 0);
-        ric.mossi = new Set([...(ric.mossi || []), ...g.bl]);
-        accoda({ tipo: 'trasla', t, ric, bl: g.bl, mano: g.mano, dx: x - g.r.x0, dy: y - g.r.y0 });
-        return;
-      }
       if (!g.r) { registra('niente da spostare: ' + riga); return; }
+      const u = (ric.pag || foglio(t)).k, num = z => parseFloat(z.replace(',', '.'));
+      let p = di ? { x: g.r.x0 + num(di[1]) * u, y: g.r.y0 - num(di[2]) * u } : meta(ric, g.r, b.resto, b.segni.length > 0, false, g.bl);
+      // verso un lato dello schermo: il posto libero più vicino; «al centro» o accanto a qualcosa è proprio lì
+      if (!di && !p.q && !b.tutto && !/centro/.test(b.resto)) p = pressoA(ric, g.r.x1 - g.r.x0, g.r.y1 - g.r.y0, p.x, p.y, null, intorno(t, g.bl, g.mano)) || p;
+      if (p.q && /sopra/.test(b.resto)) scendi(ric, fascia(ric.m, p.x, p.x + g.r.x1 - g.r.x0).su - p.y);   // in cima non c'è posto: scende tutto, lui compreso
+      ric.mossi = new Set([...(ric.mossi || []), ...g.bl]);
+      trasla(g, p.x - g.r.x0, p.y - g.r.y0);
+      return;
     }
     if (nome === 'allinea') {                                      // ognuno si muove per conto suo, lungo una direzione sola
-      const b = bersagli(ric, arg), presi = new Set(b.segni.flatMap(z => z.items));
-      const pezzi = [...(b.tutto ? [...new Set(t.shapes.map(s => s.bl).filter(Boolean))] : b.nums).map(n => pezzo([n], false, [])), ...(b.tutto ? segniDi(ric) : b.segni).map(z => pezzo([], false, [z]))].filter(p => p.r);
-      const visti = new Set(), buoni = pezzi.filter(p => { const k = [...p.bl][0]; if (k && visti.has(k)) return false; p.bl.forEach(n => visti.add(n)); if (p.bl.size) presi.forEach(z => p.mano.delete(z)); return true; });
+      const b = bersagli(ric, arg), buoni = pezzi(b);
       if (buoni.length < 2) { registra('allinea: servono almeno due cose: ' + riga); return; }
       const come = b.resto.toLowerCase(), orizz = /alto|basso|mezzo|riga/.test(come), sp = come.match(/spazio=\s*"?([\w.,]+)/), u = (ric.pag || foglio(t)).k;
       const A = orizz ? ['y0', 'y1', 'x0', 'x1'] : ['x0', 'x1', 'y0', 'y1'], [a0, a1, b0, b1] = A, med = k => (k.r[a0] + k.r[a1]) / 2;
       const meta_ = /alto|sinistra|colonna/.test(come) ? Math.min(...buoni.map(p => p.r[a0])) : /basso|destra/.test(come) ? Math.max(...buoni.map(p => p.r[a1])) : buoni.reduce((z, p) => z + med(p), 0) / buoni.length;
       const fila = [...buoni].sort((p, q) => p.r[b0] - q.r[b0]), lungo = fila.reduce((z, p) => z + p.r[b1] - p.r[b0], 0);
-      const passo = !sp ? null : /ugual/.test(sp[1]) ? (Math.max(...fila.map(p => p.r[b1])) - fila[0].r[b0] - lungo) / (fila.length - 1) : parseFloat(sp[1].replace(',', '.')) * u;
+      // distanze uguali: quelle che ci stanno fra il primo e l'ultimo, ma mai meno di un respiro (niente sovrapposizioni)
+      const passo = !sp ? null : /ugual/.test(sp[1]) ? Math.max((Math.max(...fila.map(p => p.r[b1])) - fila[0].r[b0] - lungo) / (fila.length - 1), ric.m.gap * 2) : parseFloat(sp[1].replace(',', '.')) * u;
       let dove = fila[0].r[b0];
       for (const p of fila) {
         const da = /alto|sinistra|colonna/.test(come) ? meta_ - p.r[a0] : /basso|destra/.test(come) ? meta_ - p.r[a1] : meta_ - med(p), db = passo == null || !Number.isFinite(passo) ? 0 : dove - p.r[b0];
         dove += p.r[b1] - p.r[b0] + (passo || 0);
-        if (Math.abs(da) + Math.abs(db) > 0.01) accoda({ tipo: 'trasla', t, ric, bl: p.bl, mano: p.mano, dx: orizz ? db : da, dy: orizz ? da : db });
+        trasla(p, orizz ? db : da, orizz ? da : db);
       }
+      return;
+    }
+    if (nome === 'disponi') {                                      // in fila, in colonna o in ordine: mai sovrapposti, centrati sullo schermo se non si dice dove
+      const b = bersagli(ric, arg);
+      if (!b.nums.length && !b.segni.length) b.tutto = true;
+      const m = ric.m, v = m.v, come = b.resto.toLowerCase(), ps = pezzi(b);
+      if (!ps.length) { registra('niente da disporre: ' + riga); return; }
+      const sp = come.match(/spazio=\s*"?([\d.,]+)/), u = (ric.pag || foglio(t)).k, dato = sp && parseFloat(sp[1].replace(',', '.')) * u;
+      const gx = dato || m.gap * 3, gy = dato || m.gap * 2.5, L = p => p.r.x1 - p.r.x0, A = p => p.r.y1 - p.r.y0, cx = p => (p.r.x0 + p.r.x1) / 2, cy = p => (p.r.y0 + p.r.y1) / 2;
+      let righe;
+      if (/colonn|sotto l.altr|vertical|incolonn/.test(come)) righe = (b.tutto ? [...ps].sort((p, q) => cy(p) - cy(q)) : ps).map(p => [p]);
+      else if (/riga|fila|fianc|accanto|orizzont/.test(come)) righe = [b.tutto ? [...ps].sort((p, q) => cx(p) - cx(q)) : ps];
+      else {                                                       // in ordine: restano le righe che ci sono già, ogni titolo per conto suo
+        righe = [];
+        for (const p of [...ps].sort((p, q) => cy(p) - cy(q))) {
+          const r = righe[righe.length - 1];
+          if (r && !p.titolo && !r.titolo && Math.min(p.r.y1, r.y1) - Math.max(p.r.y0, r.y0) >= 0.4 * Math.min(A(p), r.y1 - r.y0)) { r.push(p); r.y0 = Math.min(r.y0, p.r.y0); r.y1 = Math.max(r.y1, p.r.y1); }
+          else righe.push(Object.assign([p], { y0: p.r.y0, y1: p.r.y1, titolo: p.titolo }));
+        }
+        righe.forEach(r => r.sort((p, q) => cx(p) - cx(q)));
+      }
+      const W = v.x1 - v.x0, ordine = !/colonn|sotto l.altr|vertical|incolonn|riga|fila|fianc|accanto|orizzont/.test(come);
+      // una riga che non sta nello schermo va a capo
+      const capo = (rr, gx) => rr.flatMap(r => { const out = [[]]; let w = 0; for (const p of r) { const c = out[out.length - 1]; if (c.length && w + gx + L(p) > W) { out.push([p]); w = L(p); } else { w += (c.length ? gx : 0) + L(p); c.push(p); } } return out; });
+      const conta = (rr, gx, gy) => { const mis = rr.map(r => ({ r, w: r.reduce((z, p) => z + L(p), 0) + gx * (r.length - 1), h: Math.max(...r.map(A)) })); return { mis, gx, gy, TW: Math.max(...mis.map(z => z.w)), TH: mis.reduce((z, k) => z + k.h, 0) + gy * (mis.length - 1) }; };
+      const luogo = come.replace(/spazio=\S+/, '').replace(/colonn\w*|sotto l.altr\w*|vertical\w*|incolonn\w*|riga|fila|fianc\w*|accanto|orizzont\w*/g, ' ');
+      const detto = /centro|destra|sinistra|alto|basso|sopra|sotto|#\s*\d/.test(luogo), miei = new Set(ps.flatMap(p => [...p.bl])), mano = new Set(ps.flatMap(p => [...p.mano]));
+      let D = conta(capo(righe, gx), gx, gy);
+      const banda = () => fascia(m, v.cx - D.TW / 2, v.cx + D.TW / 2), alto = () => { const f = banda(); return f.giu - f.su; }, quanto = E => Math.min(alto() / E.TH, W / E.TW);
+      if (quanto(D) < 1) {                                         // non ci sta: si provano altre disposizioni e si tiene quella che ci sta meglio
+        const prove = [D];
+        if (ordine) {                                              // le righe si riempiono fino al bordo, i titoli restano soli
+          const piene = [];
+          for (const r of righe) { const u = piene[piene.length - 1]; if (r[0].titolo || !u || u[0].titolo) piene.push([...r]); else u.push(...r); }
+          prove.push(conta(capo(piene, gx), gx, gy));
+        }
+        if (!dato) for (const E of [...prove]) if (E.mis.length > 1) {   // le distanze si stringono, fino a un respiro
+          const stretto = Math.max(m.gap, (alto() - (E.TH - gy * (E.mis.length - 1))) / (E.mis.length - 1));
+          if (stretto < gy) prove.push(conta(E.mis.map(z => z.r), gx, stretto));
+        }
+        prove.push(conta(righe, gx, gy));                          // senza andare a capo: guardata da più lontano può starci meglio
+        D = prove.find(E => quanto(E) >= 1) || prove.reduce((a, E) => quanto(E) > quanto(a) + 0.01 ? E : a);
+      }
+      const { mis, TW, TH } = D, f = banda();
+      let x = Math.max(v.x0, Math.min(v.cx - TW / 2, v.x1 - TW)), y = v.cy - TH / 2;
+      if (detto) ({ x, y } = meta(ric, { x0: x, y0: y, x1: x + TW, y1: y + TH }, luogo, false, true, miei));
+      const su = f.su, giu = f.giu, k = Math.min((giu - su) / TH, W / TW);
+      if (k < 0.999 && k >= 0.5 && !/#\s*\d/.test(luogo)) {         // non ci sta nemmeno così: si guarda da un po' più lontano
+        x = (v.x0 + v.x1 - TW) / 2; y = (su + giu - TH) / 2;
+        accoda({ tipo: 'zoom', t, ric, k, wx: (v.x0 + v.x1) / 2, wy: (su + giu) / 2 });
+      } else {
+        if (!/#\s*\d/.test(luogo)) y = TH > giu - su ? su : /alto/.test(luogo) ? su : /basso/.test(luogo) ? giu - TH : detto && !/centro/.test(luogo) ? Math.max(su, Math.min(y, giu - TH)) : su + (giu - su - TH) / 2;
+        if (!detto && !b.tutto) ({ x, y } = pressoA(ric, TW, TH, x, y, null, intorno(t, miei, mano)) || { x, y });   // c'è altro in mezzo: lì vicino
+      }
+      let yy = y;
+      for (const R of mis) {
+        let xx = x + (TW - R.w) / 2;
+        for (const p of R.r) { trasla(p, xx - p.r.x0, yy + (R.h - A(p)) / 2 - p.r.y0); xx += L(p) + D.gx; }
+        yy += R.h + D.gy;
+      }
+      ric.mossi = new Set([...(ric.mossi || []), ...miei]);
       return;
     }
     // Un blocco che cambia tiene il suo numero e il suo posto
@@ -728,50 +815,82 @@ window.Voce = (function () {
   }
   // «#1 #2 s3 centro»: i blocchi (#N) e i segni a mano (sN) nominati in testa, poi il resto
   function bersagli(ric, testo) {
-    const re = /\s*(?:(tutt[oaie])\b|#\s*(\d+)|s(\d+)\b|segn[io]\s+((?:\d+[\s,]*)+)|(\d+)\b)[\s,]*/iy, b = { tutto: false, nums: [], segni: [], resto: '' };
+    const re = /\s*(?:(tutt[oaie])\b|(ultim[oa])\b|(nuov[ie])\b|#\s*(\d+)|s(\d+)\b|segn[io]\s+((?:\d+[\s,]*)+)|(\d+)\b)[\s,]*/iy, b = { tutto: false, nums: [], segni: [], resto: '' };
     let m, fine = 0;
+    const blocco = n => { if (n && !b.nums.includes(n)) b.nums.push(n); };
     while ((m = re.exec(testo))) {
       fine = re.lastIndex;
-      if (m[1]) b.tutto = true; else if (m[2] || m[5]) b.nums.push(+(m[2] || m[5]));
-      else for (const k of (m[3] || m[4]).match(/\d+/g)) { const g = segniDi(ric)[k - 1]; if (g && !b.segni.includes(g)) b.segni.push(g); }
+      if (m[1]) b.tutto = true; else if (m[2]) blocco(ultimo(ric, domani(ric.t))); else if (m[3]) (ric.nuovi || []).forEach(blocco); else if (m[4] || m[7]) blocco(+(m[4] || m[7]));
+      else for (const k of (m[5] || m[6]).match(/\d+/g)) { const g = segniDi(ric)[k - 1]; if (g && !b.segni.includes(g)) b.segni.push(g); }
     }
     b.resto = testo.slice(fine).trim();
     return b;
   }
+  // La lavagna come sarà a coda finita: dove sta ogni blocco, anche quelli che devono ancora comparire o spostarsi,
+  // e di quanto si saranno mossi i segni a mano. I comandi di una stessa risposta ragionano su questa, non su quello che si vede adesso
+  function domani(t) {
+    const per = new Map(), bl = new Map(), desc = new Map(), mano = new Map();
+    for (const s of t.shapes) if (s.bl && !s.cornice) { if (!per.has(s.bl)) per.set(s.bl, []); per.get(s.bl).push(s); }
+    for (const [n, f] of per) { bl.set(n, riquadro(f)); desc.set(n, f[0].bd); }
+    for (const o of coda) if (o.t === t) {
+      if (o.tipo === 'pulisci') { bl.clear(); desc.clear(); }
+      else if (o.tipo === 'togli') bl.delete(o.n);
+      else if (o.tipo === 'blocco' && o.r) { bl.set(o.n, o.r); desc.set(o.n, o.desc); }
+      else if (o.tipo === 'trasla') {
+        for (const n of o.bl) { const r = bl.get(n); if (r) bl.set(n, { x0: r.x0 + o.dx, y0: r.y0 + o.dy, x1: r.x1 + o.dx, y1: r.y1 + o.dy }); }
+        for (const z of o.mano) { const k = mano.get(z) || [0, 0]; mano.set(z, [k[0] + o.dx, k[1] + o.dy]); }
+      }
+    }
+    return { bl, desc, mano };
+  }
+  const mosso = (r, k) => k ? { x0: r.x0 + k[0], y0: r.y0 + k[1], x1: r.x1 + k[0], y1: r.y1 + k[1] } : r;
+  const segnoDomani = (g, d) => mosso(g.r, d.mano.get(g.items[0]));
+  const ultimo = (ric, d) => ric.ultimo && d.bl.has(ric.ultimo) ? ric.ultimo : Math.max(0, ...d.bl.keys()) || null;
+  const scatola = s => s.points ? (b => ({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h }))(strokeBboxW(s)) : riquadro([s]);
+  // Quello che resta fermo attorno a chi si muove
+  function intorno(t, bl, mano) {
+    const d = domani(t);
+    return [...[...d.bl].filter(([n]) => !bl.has(n)).map(([, r]) => r), ...sciolti(t).filter(s => !mano.has(s) && (!s.points || s.points.length)).map(s => mosso(scatola(s), d.mano.get(s)))];
+  }
   // Dove va a finire il riquadro r: un lato, un angolo o il centro dello schermo, oppure rispetto a un blocco o a un segno (q).
   // fine: vicino e sulla stessa riga, come una scritta che continua; altrimenti alla distanza fra due blocchi
-  function meta(ric, r, dove, fine) {
+  function meta(ric, r, dove, fine, asse, miei) {
     const { t, m } = ric, v = m.v, w = r.x1 - r.x0, h = r.y1 - r.y0, dentro = (a, lo, hi) => Math.max(lo, Math.min(a, hi));
-    const rif = dove.match(/(#|\bs)\s*(\d+)/), sg = rif && rif[1] !== '#' && segniDi(ric)[rif[2] - 1], q = !rif ? null : sg ? sg.r : rif[1] === '#' ? dovEora(t, +rif[2]) : null;
+    const d = domani(t), rr = [];
+    let sg = false, n = null;
+    for (const z of dove.matchAll(/#\s*(\d+)|\bs\s*(\d+)\b|\b(ultim[oa]|tutt[oaie])\b/gi)) {
+      if (z[1]) { if (d.bl.has(+z[1])) { rr.push(d.bl.get(+z[1])); n = +z[1]; } }
+      else if (z[2]) { const g = segniDi(ric)[z[2] - 1]; if (g) { rr.push(segnoDomani(g, d)); sg = true; } }
+      else if (/^u/i.test(z[3])) { const k = ultimo(ric, d); if (k) { rr.push(d.bl.get(k)); n = k; } }
+      else { rr.push(...intorno(t, miei || new Set(), new Set())); asse = true; }   // tutto quello che c'è, tranne chi si sta muovendo
+    }
+    const q = rr.length ? unione(rr) : null;
+    if (rr.length > 1) { asse = true; n = null; }
+    const sotto = /sotto|giù|giu/.test(dove), sopra = /sopra/.test(dove), sin = /sinistra|prima/.test(dove);
     let x = r.x0, y = r.y0;
     if (q && /sovrappo|dentro|addosso/.test(dove)) { x = (q.x0 + q.x1 - w) / 2; y = (q.y0 + q.y1 - h) / 2; }
-    else if (q && (fine || sg)) {
-      const hq = q.y1 - q.y0, d = Math.max(Math.min(hq, h || hq) * 0.45, m.fs * 0.3), my = (q.y0 + q.y1 - h) / 2;
-      if (/sotto|giù|giu/.test(dove)) { x = q.x0; y = q.y1 + d * 1.3; } else if (/sopra/.test(dove)) { x = q.x0; y = q.y0 - h - d * 1.3; } else if (/sinistra|prima/.test(dove)) { x = q.x0 - w - d; y = my; } else { x = q.x1 + d; y = my; }
+    else if (q && (fine || (sg && rr.length === 1))) {
+      const hq = q.y1 - q.y0, k = Math.max(Math.min(hq, h || hq) * 0.45, m.fs * 0.3), my = (q.y0 + q.y1 - h) / 2, mx = asse ? (q.x0 + q.x1 - w) / 2 : q.x0;
+      if (sotto) { x = mx; y = q.y1 + k * 1.3; } else if (sopra) { x = mx; y = q.y0 - h - k * 1.3; } else if (sin) { x = q.x0 - w - k; y = my; } else { x = q.x1 + k; y = my; }
     }
-    else if (q) { if (/sotto|giù|giu/.test(dove)) { x = q.x0; y = q.y1 + m.gap * 1.5; } else if (/sopra/.test(dove)) { x = q.x0; y = q.y0 - h - m.gap * 1.5; } else if (/sinistra|prima/.test(dove)) { x = q.x0 - w - m.gap * 3; y = q.y0; } else { x = q.x1 + m.gap * 3; y = q.y0; } }
+    else if (q) {                                                  // fra blocchi: accanto alla stessa altezza (in mezzo, se è più basso), sopra e sotto dal bordo sinistro o in asse
+      const my = h <= q.y1 - q.y0 ? (q.y0 + q.y1 - h) / 2 : q.y0, mx = asse ? (q.x0 + q.x1 - w) / 2 : q.x0;
+      if (sotto) { x = mx; y = q.y1 + m.gap * 2; } else if (sopra) { x = mx; y = q.y0 - h - m.gap * 2; } else if (sin) { x = q.x0 - w - m.gap * 3; y = my; } else { x = q.x1 + m.gap * 3; y = my; }
+    }
     else {
       const su = /alto|\bsu\b|sopra/.test(dove), giu = /basso|giù|giu|sotto/.test(dove);
       if (/centro/.test(dove)) { x = dentro(v.cx - w / 2, v.x0, Math.max(v.x0, v.x1 - w)); if (!su && !giu) y = v.cy - h / 2; }
       if (/destra/.test(dove)) x = v.x1 - w; if (/sinistra/.test(dove)) x = v.x0;
       if (su) y = v.y0; if (giu) y = v.y1 - h;
     }
-    return { x, y, q };
-  }
-  // Riquadro di un blocco contando anche gli spostamenti di gruppo che aspettano in coda
-  function dovEora(t, n) {
-    const r = posto(t, n);
-    if (!r) return null;
-    const [dx, dy] = coda.filter(o => o.t === t && o.tipo === 'trasla' && o.bl.has(n)).reduce(([a, b], o) => [a + o.dx, b + o.dy], [0, 0]);
-    return { x0: r.x0 + dx, y0: r.y0 + dy, x1: r.x1 + dx, y1: r.y1 + dy };
+    return { x, y, q, n };
   }
   // Che cosa si muove insieme: i blocchi nominati, quelli disegnati dentro di loro, i segni a mano che hanno sopra
-  function gruppo(t, nums, tutto) {
-    const ci = new Set(t.shapes.map(s => s.bl).filter(Boolean)), bl = new Set(tutto ? ci : nums.filter(n => ci.has(n)));
-    for (let cresce = true; cresce;) { cresce = false; for (const s of t.shapes) { const p = s.bl && !bl.has(s.bl) && parseInt((String(s.bd).match(/\sdentro=#?(\d+)/) || [])[1], 10); if (p && bl.has(p)) { bl.add(s.bl); cresce = true; } } }
-    const rr = [...bl].map(n => largo(riquadro(t.shapes.filter(s => s.bl === n && !s.cornice)), 4)), sparsi = sciolti(t);
-    const box = s => s.points ? (b => ({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h }))(strokeBboxW(s)) : riquadro([s]);
-    const mano = sparsi.filter(s => (!s.points || s.points.length) && (tutto || rr.some(r => { const b = box(s), x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2; return x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1; })));
+  function gruppo(t, nums, tutto, d = domani(t)) {
+    const bl = new Set(tutto ? d.bl.keys() : nums.filter(n => d.bl.has(n)));
+    for (let cresce = true; cresce;) { cresce = false; for (const [n, ds] of d.desc) { const p = d.bl.has(n) && !bl.has(n) && parseInt((String(ds).match(/\sdentro=#?(\d+)/) || [])[1], 10); if (p && bl.has(p)) { bl.add(n); cresce = true; } } }
+    const rr = [...bl].map(n => largo(d.bl.get(n), 4)), box = s => mosso(scatola(s), d.mano.get(s));
+    const mano = sciolti(t).filter(s => (!s.points || s.points.length) && (tutto || rr.some(r => { const b = box(s), x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2; return x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1; })));
     const tutti = [...rr, ...mano.map(box)];
     return { bl, mano, r: tutti.length ? unione(tutti) : null };
   }
@@ -797,27 +916,49 @@ window.Voce = (function () {
     Scrittura.attiva = Scrittura.pronta && MIA.test(a.o.font || '');   // la scrittura dell'insegnante solo se chiesta; vale fino al prossimo disegno
     const desc = riga + piu.map(([k, v]) => ` ${k}=${/\s/.test(v) ? `"${v}"` : v}`).join(''), m0 = vesti(ric.m, a.o, nome);
     // dopo=s3, sotto=s3, sopra=, prima= (anche #N): la scritta continua quella fatta a mano, alla sua altezza e subito accanto
-    let verso = !al && ['dopo', 'sotto', 'sopra', 'prima'].find(k => a.o[k]);
+    let verso = !al && ['dopo', 'accanto', 'sotto', 'sopra', 'prima'].find(k => a.o[k]);
     const dove_ = verso && a.o[verso], versoSegno = verso && /^s\d+$/i.test(dove_) && segniDi(ric)[dove_.slice(1) - 1];
     if (versoSegno && !a.o.grandezza) ric.scala = lim((versoSegno.riga || versoSegno.r.y1 - versoSegno.r.y0) / 0.92 / ric.m.fs, 0.45, 3);
     const k_ = scritta && !al && !a.o.grandezza && ric.scala || 1, m = k_ === 1 ? m0 : { ...m0, fs: m0.fs * k_, gap: m0.gap * k_, tratto: m0.tratto * Math.sqrt(k_) };
     if (a.o.colore && a.o.riempi && tinta(a.o.colore)) m.linea = pieno(a.o.colore);   // contorno nero attorno a una zona colorata
     const metti = (forme, opz) => {
+      const r = riquadro(forme), w = r.x1 - r.x0, h = r.y1 - r.y0, v = m.v;
+      const qui = (p, rif) => {                                    // messo dove è stato detto: il resto della risposta continua lì sotto
+        sposta(forme, p.x - r.x0, p.y - r.y0);
+        const q = { x0: p.x, y0: p.y, x1: p.x + w, y1: p.y + h };
+        ric.col = { x: verso === 'dopo' && rif ? rif.x0 : q.x0, y: (rif && verso !== 'accanto' ? Math.max(q.y1, rif.y1) : q.y1) + m.gap, eq: opz && opz.eq != null ? q.x0 + opz.eq : null }; ric.ancorato = true;
+        return q;
+      };
       if (verso) {
-        const r = riquadro(forme), p = meta(ric, r, `${verso} ${dove_}`, true);
-        if (p.q) {
-          sposta(forme, p.x - r.x0, p.y - r.y0);
-          const q = { x0: p.x, y0: p.y, x1: p.x + r.x1 - r.x0, y1: p.y + r.y1 - r.y0 };
-          ric.col = { x: verso === 'dopo' ? p.q.x0 : q.x0, y: Math.max(q.y1, p.q.y1) + m.gap, eq: opz && opz.eq != null ? q.x0 + opz.eq : null }; ric.ancorato = true;
-          return q;
+        // accanto a una scritta a mano, o una scritta che ne continua un'altra: vicina e sulla stessa riga. Fra blocchi: alla distanza dei blocchi
+        const stretto = verso !== 'accanto' && (/\bs\s*\d/i.test(dove_) || (scritta && /dopo|prima/.test(verso))), asse = nome === 'titolo' && /sopra|sotto/.test(verso);
+        let p = meta(ric, r, `${verso} ${dove_}`, stretto, asse);
+        if (p.q && !stretto && !/sopra|sotto/.test(verso) && (p.x + w > v.x1 || p.x < v.x0)) {      // di lato non c'è posto
+          const serve = p.x < v.x0 ? v.x0 - p.x : v.x1 - p.x - w, g = p.n && gruppo(t, [p.n]);
+          if (g && g.r && g.r.x0 + serve >= v.x0 && g.r.x1 + serve <= v.x1) {                      // si fa spazio spostando l'altro
+            accoda({ tipo: 'trasla', t, ric, bl: g.bl, mano: new Set(g.mano), dx: serve, dy: 0 });
+            p = meta(ric, r, `${verso} ${dove_}`, false, asse);
+          } else p = meta(ric, r, `sotto ${dove_}`, false, asse);                                  // non ci sta nemmeno così: sotto
         }
+        if (p.q && verso === 'sopra' && !stretto) {                   // in cima non c'è posto: tutto il resto scende
+          const manca = fascia(m, p.x, p.x + w).su - p.y;
+          if (manca > 0.5) { scendi(ric, manca); p = meta(ric, r, `${verso} ${dove_}`, stretto, asse); }
+        }
+        if (p.q) return qui(p, p.q);
+      }
+      if (!al && a.o.posto) {                                      // un punto dello schermo: lì, o nel posto libero più vicino
+        const x0 = Math.max(v.x0, Math.min(v.cx - w / 2, v.x1 - w)), p = meta(ric, { x0, y0: v.cy - h / 2, x1: x0 + w, y1: v.cy + h / 2 }, String(a.o.posto).toLowerCase());
+        const ost = ostacoli(ric).map(z => largo(z, m.gap * 0.4));
+        let lib = pressoA(ric, w, h, p.x, p.y);
+        for (let y = p.y, i = 0; !lib && i < 600; y += m.fs * 0.5, i++) if (libero({ x0: p.x, y0: y, x1: p.x + w, y1: y + h }, ost)) lib = { x: p.x, y };
+        return qui(lib || p);
       }
       const base = !al && a.o.sovrapposto && posto(t, parseInt(a.o.sovrapposto.replace(/\D/g, ''), 10));
       if (base) return centraSu(forme, base);
       if (!al) return colloca(ric, forme, opz);
       accoda({ tipo: 'togli', t, ric, n: al.n });
       if (a.o.sovrapposto) return centraSu(forme, al.r);
-      const r = riquadro(forme), w = r.x1 - r.x0, h = r.y1 - r.y0, x = al.eq != null && opz && opz.eq != null ? al.eq - opz.eq : al.r.x0;
+      const x = al.eq != null && opz && opz.eq != null ? al.eq - opz.eq : al.r.x0;
       const p = pressoA(ric, w, h, Math.max(ric.m.v.x0, Math.min(x, ric.m.v.x1 - w)), al.r.y0, al.r);
       if (!p) { ric.col = null; return colloca(ric, forme, opz); }
       sposta(forme, p.x - r.x0, p.y - r.y0);
@@ -826,6 +967,7 @@ window.Voce = (function () {
     const blocco = (forme, q, dur, figura) => {
       for (const k of ['opacita', 'opacitalinee']) { const v = F.opac(a.o[k]); if (v !== undefined) sfuma(forme, v, k === 'opacitalinee'); }
       const n = al ? al.n : t.voceN = Math.max(t.voceN || 0, ...t.shapes.map(s => s.bl || 0)) + 1;
+      if (!al) { ric.ultimo = n; (ric.nuovi = ric.nuovi || []).push(n); }
       accoda({ tipo: 'blocco', t, ric, forme, r: q, n, dur, figura, desc });
     };
     if (scritta) {
@@ -996,6 +1138,13 @@ window.Voce = (function () {
     if (ordine.some((n, i) => i && n < ordine[i - 1])) p.push('livelli dal fondo: ' + ordine.map(n => '#' + n).join(' '));
     if (t.voceStile) p.push('stile: ' + Object.entries(t.voceStile).map(([k, v]) => `${k}=${v}`).join(' '));
     if (mano && mano.segni.length) p.push(descriviMano(t, mano));
+    else if (bl.size) {
+      const pag = mano && mano.pag || foglio(t), n1 = x => String(Math.round(x));
+      p.push('\nPosto dei blocchi (x da 0 a sinistra a 100 a destra, y da 0 in basso a ' + n1(pag.h / pag.k) + ' in alto): ' + [...bl.keys()].sort((a, b) => a - b).map(n => {
+        const r = riquadro(t.shapes.filter(s => s.bl === n && !s.cornice)), a = pag.inv({ x: r.x0, y: r.y1 }), b = pag.inv({ x: r.x1, y: r.y0 });
+        return `#${n} x ${n1(a.x)}..${n1(b.x)} y ${n1(a.y)}..${n1(b.y)}`; }).join('; '));
+    }
+    if (bl.size) p.push('il prossimo blocco sarà #' + (Math.max(t.voceN || 0, ...bl.keys()) + 1));
     return (p.join('; ') || 'vuota') + (t.bgColor === '#000000' ? '' : `; sfondo ${luminance(t.bgColor) > 0.5 ? 'chiaro' : 'scuro'} ${t.bgColor}`);
   }
 
