@@ -285,6 +285,10 @@ html, body {
   display: flex; gap: 2px;
   pointer-events: auto;
 }
+#sel-minibar { align-items: center; }
+#sel-opacita-riga { display: flex; align-items: center; gap: 6px; padding: 0 6px; height: 34px; color: #ccc; font-size: 13px; }
+#sel-opacita { width: 104px; height: 34px; margin: 0; accent-color: #55BBFF; touch-action: none; }
+#sel-opacita-v { width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
 
 /* ── Text tool button ────────────────────────────────────────────────────────── */
 #btn-text {

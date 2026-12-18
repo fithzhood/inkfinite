@@ -6,7 +6,9 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Inkfinite</title>
-  <link rel="stylesheet" href="inkfinite.css?v=5">
+  <link rel="stylesheet" href="inkfinite.css?v=8">
+  <link rel="stylesheet" href="lib/katex/katex.min.css">
+  <link rel="stylesheet" href="voce.css?v=10">
 </head>
 <body>
   <canvas id="canvas"></canvas>
@@ -241,6 +243,13 @@
     </button>
     <button class="tb-btn tb-sm" id="btn-sel-shrink" title="Rimpicciolisci">−</button>
     <button class="tb-btn tb-sm" id="btn-sel-grow" title="Ingrandisci">+</button>
+    <button class="tb-btn" id="btn-sel-davanti" title="Porta davanti a tutto" aria-label="Porta davanti a tutto">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2" fill="currentColor"/><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1"/></svg>
+    </button>
+    <button class="tb-btn" id="btn-sel-dietro" title="Manda dietro a tutto" aria-label="Manda dietro a tutto">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1" fill="currentColor"/><rect x="8" y="8" width="13" height="13" rx="2"/></svg>
+    </button>
+    <label id="sel-opacita-riga" title="Opacità"><input type="range" id="sel-opacita" min="5" max="100" step="5" value="100" aria-label="Opacità"><span id="sel-opacita-v">100%</span></label>
   </div>
 
   <!-- Regular polygon sides popup -->
@@ -262,6 +271,10 @@
     <textarea id="text-input" rows="1" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
   </div>
 
-  <script src="inkfinite.js?v=5"></script>
+  <script src="inkfinite.js?v=16"></script>
+  <script src="lib/katex/katex.min.js"></script>
+  <script src="scrittura.js?v=5"></script>
+  <script src="figure.js?v=36"></script>
+  <script src="voce.js?v=34"></script>
 </body>
 </html>

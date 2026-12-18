@@ -1,0 +1,68 @@
+/* Pannello della voce: stessa pelle degli altri pannelli, due pulsanti senza scritte */
+#voce-barra { display: none; align-items: center; gap: 4px; }
+#voce-barra.collegata { display: flex; }
+#voce-mic, #voce-tastiera { width: 32px; height: 32px; padding: 6px; }
+#voce-mic { background: transparent; color: #ccc; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+#voce-mic:focus-visible { outline: 2px solid #55BBFF; outline-offset: 2px; }
+/* Il colore dice lo stato: rosso acceso, rosso spento mentre si apre */
+#voce-mic[data-mic=apre] { background: #5c2420; color: #e8c8c5; }
+#voce-mic[data-mic=acceso] { background: #b3261e; color: #fff; }
+#voce-mic[data-mic=acceso] .sbarra { display: none; }
+
+/* Campo per scrivere: accanto al pannello, verso la lavagna */
+#voce-form {
+  position: absolute; display: flex; gap: 6px; width: min(520px, calc(100vw - 280px)); padding: 6px;
+  background: rgba(20,20,20,0.92); border-radius: 12px;
+}
+.edge-top > #voce-form { top: calc(100% + 6px); }
+.edge-bottom > #voce-form { bottom: calc(100% + 6px); }
+.edge-left > #voce-form { left: calc(100% + 6px); }
+.edge-right > #voce-form { right: calc(100% + 6px); }
+.edge-top[data-zone=center] > #voce-form, .edge-bottom[data-zone=center] > #voce-form { left: 50%; transform: translateX(-50%); }
+.edge-top[data-zone=start] > #voce-form, .edge-bottom[data-zone=start] > #voce-form { left: 0; }
+.edge-top[data-zone=end] > #voce-form, .edge-bottom[data-zone=end] > #voce-form { right: 0; }
+#voce-form[hidden] { display: none; }
+#voce-testo {
+  flex: 1; min-width: 0; height: 44px; padding: 0 12px;
+  background: #2a2a2a; color: #eee; border: 1px solid #444; border-radius: 9px;
+  font: 16px system-ui, sans-serif;
+}
+#voce-testo:focus { outline: 2px solid #55BBFF; outline-offset: -1px; }
+#voce-testo::placeholder { color: #999; }
+#voce-invia {
+  height: 44px; padding: 0 16px; border: none; border-radius: 9px;
+  background: #444; color: #fff; font: 15px system-ui, sans-serif; cursor: pointer;
+}
+/* Frase capita e avvisi: un sottotitolo fra i due pannelli in basso, fuori dai disegni */
+#voce-stato {
+  position: fixed; z-index: 999; bottom: 14px; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: max(260px, min(680px, calc(100vw - 600px))); padding: 6px 12px; border-radius: 9px;
+  background: rgba(20,20,20,0.92); color: #ddd; font-size: 15px; line-height: 1.35; text-align: center; text-wrap: balance; pointer-events: none;
+}
+#voce-barra.edge-bottom[data-zone=center] ~ #voce-stato { bottom: 68px; }
+#voce-stato:empty { display: none; }
+#voce-stato.pensa { color: #999; }
+#voce-stato.errore { color: #f0b070; }
+
+/* Dove KaTeX impagina le formule prima che passino sulla lavagna */
+#voce-prova {
+  position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none;
+  white-space: nowrap; font-size: 100px; width: max-content;
+}
+#voce-prova .katex { font-size: 1em; }
+
+/* Pannelli nascosti: resta un pulsante piccolo, rosso se il microfono è acceso */
+/* Il pulsante che nasconde i pannelli c'è solo col PC collegato */
+body:not(.voce-pc) #btn-nascondi { display: none; }
+.panel.via { display: none !important; }
+.senza-strumenti :is(#shapes-panel, #eraser-panel, #width-popover, #point-eraser-popup, #shade-picker) { display: none !important; }
+#voce-richiama {
+  position: fixed; z-index: 1000; left: 12px; bottom: 12px; width: 40px; height: 40px; padding: 10px;
+  border: none; border-radius: 10px; background: rgba(20,20,20,0.6); color: #ccc; cursor: pointer;
+}
+#voce-richiama[hidden] { display: none; }
+#voce-richiama.accanto { bottom: 68px; }
+#voce-richiama:hover { background: rgba(20,20,20,0.92); color: #fff; }
+#voce-richiama:focus-visible { outline: 2px solid #55BBFF; outline-offset: 2px; }
+#voce-richiama[data-mic=acceso] { background: #b3261e; color: #fff; }
+#voce-richiama svg { display: block; width: 20px; height: 20px; }

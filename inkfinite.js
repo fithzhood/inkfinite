@@ -269,10 +269,10 @@ function itemsChanged(items) {
   sceneVer++;
 }
 
-function drawStroke(s) {
+function drawStroke(s, pieno) {
   if(!s.points.length) return;
   ctx.save();
-  ctx.globalAlpha = s.alpha ?? 1;
+  ctx.globalAlpha *= (s.alpha ?? 1) * (pieno ? 1 : s.op ?? 1);
   ctx.lineCap='round'; ctx.lineJoin='round';
   if(s.points.length===1){
     ctx.beginPath(); ctx.arc(s.points[0].x,s.points[0].y,(s.width||1)/2,0,Math.PI*2);
@@ -288,9 +288,31 @@ function drawStroke(s) {
 }
 
 // ─── Shape rendering ─────────────────────────────────────────────────────────
-function renderShape(s) {
+// Oggetti già in ordine di livello. Quelli trasparenti (op < 1) passano da un foglio a parte,
+// così dove due linee dello stesso disegno si toccano il colore non si somma.
+// Di seguito e con la stessa op, i pezzi di un blocco di Claude vanno insieme.
+let strato = null;
+function disegnaInsieme(items, unBlocco) {
+  for (let i = 0; i < items.length;) {
+    const s = items[i];
+    if (!(s.op < 1)) { s.type ? renderShape(s) : drawStroke(s); i++; continue; }
+    let j = i + 1;
+    while (j < items.length && items[j].op === s.op && (unBlocco || (s.bl && items[j].bl === s.bl))) j++;
+    const vera = ctx;
+    strato = strato || document.createElement('canvas');
+    if (strato.width !== vera.canvas.width || strato.height !== vera.canvas.height) { strato.width = vera.canvas.width; strato.height = vera.canvas.height; }
+    ctx = strato.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, strato.width, strato.height);
+    ctx.setTransform(vera.getTransform());
+    for (; i < j; i++) items[i].type ? renderShape(items[i], true) : drawStroke(items[i], true);
+    ctx = vera;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha *= s.op; ctx.drawImage(strato, 0, 0); ctx.restore();
+  }
+}
+function renderShape(s, pieno) {
   if (!s) return;
   ctx.save();
+  if (!pieno && s.op < 1) ctx.globalAlpha *= s.op;
   ctx.strokeStyle = s.strokeColor || '#ffffff';
   ctx.lineWidth   = Math.max(0.5, s.strokeWidth || 2);
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -442,9 +464,50 @@ function renderShape(s) {
       break;
     }
 
+    // Lavagna a voce: v = i quattro angoli, f = la formula già impaginata (voce.js)
+    case 'formula': {
+      const [o, dx, , dy] = s.v, f = s.f;
+      ctx.transform((dx.x-o.x)/f.w, (dx.y-o.y)/f.w, (dy.x-o.x)/f.h, (dy.y-o.y)/f.h, o.x, o.y);
+      ctx.fillStyle = s.strokeColor || '#ffffff';
+      ctx.textBaseline = 'alphabetic';
+      const base = ctx.fillStyle;
+      if (s.velo) {                        // contorno del colore dello sfondo: si legge anche sopra una linea
+        ctx.strokeStyle = s.velo; ctx.lineWidth = 26;
+        for (const g of f.glifi) { ctx.font = g.font; ctx.strokeText(g.t, g.x, g.y); }
+        ctx.lineCap = ctx.lineJoin = 'round';
+        for (const t of f.mano || []) { ctx.lineWidth = t.w + 20; ctx.stroke(t.path); }
+      }
+      if (f.mano) {                        // la scrittura dell'insegnante (scrittura.js)
+        ctx.lineCap = ctx.lineJoin = 'round';
+        for (const t of f.mano) { ctx.strokeStyle = t.c || base; ctx.lineWidth = t.w; ctx.stroke(t.path); }
+      }
+      for (const g of f.glifi) { ctx.fillStyle = g.c || base; ctx.font = g.font; ctx.fillText(g.t, g.x, g.y); }
+      for (const r of f.righe) { ctx.fillStyle = r.c || base; ctx.fillRect(r.x, r.y, r.w, r.h); }
+      for (const p of f.segni) {
+        ctx.fillStyle = p.c || base;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(p.cx, p.cy, p.cw, p.ch); ctx.clip();
+        ctx.translate(p.x, p.y); ctx.scale(p.sx, p.sy); ctx.fill(p.path);
+        ctx.restore();
+      }
+      break;
+    }
+
+    case 'curva': {
+      ctx.beginPath();
+      s.v.forEach((p, i) => i && !p.salto ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));   // salto: qui si stacca la penna
+      if (s.riempi) {
+        ctx.save(); ctx.globalAlpha *= s.riempi; ctx.fillStyle = s.fondo || s.strokeColor; ctx.fill(); ctx.restore();
+      }
+      if (s.tratti) ctx.setLineDash([s.strokeWidth * 3.5, s.strokeWidth * 3.5]);
+      if (s.strokeWidth) ctx.stroke();
+      ctx.setLineDash([]);
+      break;
+    }
+
     case 'text': {
       ctx.save();
-      ctx.font = `${s.fontSize}px system-ui,-apple-system,sans-serif`;
+      ctx.font = `${s.peso || ''} ${s.fontSize}px ${s.font || 'system-ui,-apple-system,sans-serif'}`;
       ctx.fillStyle = s.strokeColor || '#ffffff';
       ctx.textBaseline = 'top';
       const lines = (s.content || '').split('\n');
@@ -914,7 +977,7 @@ function scaleSelection(factor) {
   const scalePoint=(p)=>({x:cx+(p.x-cx)*factor, y:cy+(p.y-cy)*factor});
   const applyToShape=(s)=>{
     if (s.type==='text') { const p=scalePoint({x:s.x,y:s.y}); s.x=p.x; s.y=p.y; s.fontSize*=factor; return; }
-    if (s.v) s.v=s.v.map(scalePoint);
+    if (s.v) s.v=s.v.map(p=>({...p,...scalePoint(p)}));
     if (s.cx!==undefined) { const d=scalePoint({x:s.cx,y:s.cy}); s.cx=d.x; s.cy=d.y; }
     if (s.rp!==undefined) s.rp=scalePoint(s.rp);
     if (s.rx!==undefined) s.rx*=factor;
@@ -992,7 +1055,7 @@ function pasteAtPoint(wx, wy) {
     t.highlighters.push(c); newItems.highlighters.push(c);
   });
   clip.shapes.forEach(s=>{
-    const c = deepCloneShape(s); c.id='s'+(++shapeIdSeq); c.seq=++t.seq;
+    const c = deepCloneShape(s); c.id='s'+(++shapeIdSeq); c.seq=++t.seq; delete c.bl; delete c.br;
     if(c.v) c.v.forEach(p=>{p.x+=dx;p.y+=dy;});
     if(c.rp){c.rp.x+=dx;c.rp.y+=dy;}
     if(c.cx!==undefined){c.cx+=dx;c.cy+=dy;}
@@ -1027,7 +1090,7 @@ function pasteSelection() {
     t.highlighters.push(c); newItems.highlighters.push(c);
   });
   sel.clipboard.shapes.forEach(s=>{
-    const c=deepCloneShape(s); c.id='s'+(++shapeIdSeq); c.seq=++t.seq;
+    const c=deepCloneShape(s); c.id='s'+(++shapeIdSeq); c.seq=++t.seq; delete c.bl; delete c.br;
     if(c.v) c.v.forEach(p=>{p.x+=OFFSET;p.y+=OFFSET;});
     if(c.rp){c.rp.x+=OFFSET;c.rp.y+=OFFSET;}
     if(c.cx!==undefined){c.cx+=OFFSET;c.cy+=OFFSET;}
@@ -1073,7 +1136,7 @@ function selStart(e) {
   const hit=hitTestAnyItem(sx,sy);
   if (hit) {
     const items = hit.type==='shape'
-      ? {strokes:[],highlighters:[],shapes:[hit.item]}
+      ? {strokes:[],highlighters:[],shapes:hit.item.bl?tab().shapes.filter(s=>s.bl===hit.item.bl):[hit.item]}
       : hit.type==='stroke'
         ? {strokes:[hit.item],highlighters:[],shapes:[]}
         : {strokes:[],highlighters:[hit.item],shapes:[]};
@@ -1140,11 +1203,82 @@ function selUp(e) {
   touchTapScreen=null;
 }
 
+// ─── Livelli e opacità ───────────────────────────────────────────────────────
+// Il livello è seq: chi ha il numero più alto sta davanti
+function inOrdine(t) { return [...t.highlighters,...t.strokes,...t.shapes].filter(s=>s!==curStroke).sort((a,b)=>(a.seq||0)-(b.seq||0)); }
+
+// Nuovi seq per portare «scelti» davanti o dietro a tutto, un gradino su o giù, sopra o sotto gli
+// oggetti «rif». Restituisce oggetto → seq, o null se sono già lì. Non tocca niente.
+function nuovoLivello(t, scelti, dove, rif) {
+  const S=new Set(scelti), tutti=inOrdine(t), mie=tutti.filter(s=>S.has(s)), altri=tutti.filter(s=>!S.has(s)), q=s=>s.seq||0, k=mie.length;
+  if (!k||!altri.length) return null;
+  const dai=f=>new Map(mie.map((s,i)=>[s,f(i)])), primo=q(mie[0]), ultimo=q(mie[k-1]);
+  if (dove==='davanti') return primo>q(altri[altri.length-1]) ? null : dai(()=>++t.seq);
+  if (dove==='dietro') return ultimo<q(altri[0]) ? null : dai(i=>q(altri[0])-k+i);
+  if (dove==='su'||dove==='giu') {                // scavalca il più vicino fra quelli che si sovrappongono
+    const box=l=>computeSelBbox({strokes:l.filter(s=>!s.type&&!t.highlighters.includes(s)),highlighters:l.filter(s=>t.highlighters.includes(s)),shapes:l.filter(s=>s.type)});
+    const m=box(mie), gruppi=new Map();
+    for (const s of altri) { const g=s.bl||s; gruppi.set(g,[...(gruppi.get(g)||[]),s]); }
+    const vicini=[...gruppi.values()].filter(g=>{ const b=box(g); return m&&b&&b.x<m.x+m.w&&b.x+b.w>m.x&&b.y<m.y+m.h&&b.y+b.h>m.y; });
+    const su=vicini.filter(g=>q(g[g.length-1])>ultimo).sort((a,b)=>q(a[a.length-1])-q(b[b.length-1])), giu=vicini.filter(g=>q(g[0])<primo).sort((a,b)=>q(b[0])-q(a[0]));
+    rif=(dove==='su'?su:giu)[0]; dove=dove==='su'?'sopra':'sotto';
+  }
+  rif=(rif||[]).filter(s=>!S.has(s));
+  if (!rif.length) return null;
+  if (dove==='sopra') {
+    const a=Math.max(...rif.map(q)), b=altri.map(q).find(v=>v>a);
+    if (primo>a&&(b===undefined||ultimo<b)) return null;
+    return b===undefined ? dai(()=>++t.seq) : dai(i=>a+(b-a)*(i+1)/(k+1));
+  }
+  const b=Math.min(...rif.map(q)), a=altri.map(q).filter(v=>v<b).pop();
+  if (ultimo<b&&(a===undefined||primo>a)) return null;
+  return a===undefined ? dai(i=>b-k+i) : dai(i=>a+(b-a)*(i+1)/(k+1));
+}
+
+// Opacità v (0–1) a un disegno: alle zone colorate se ne ha, altrimenti a tutto tranne le scritte;
+// linee: solo alle linee. suo: opacità chiesta proprio per quel pezzo, vince se non si forza.
+const eScritta=s=>s.type==='formula'||s.type==='text';
+function sfuma(pezzi, v, linee, forza) {
+  const zone=pezzi.filter(s=>s.campo), soloScritte=pezzi.every(eScritta);
+  if (zone.length&&!linee) { zone.forEach(s=>{ if (forza||!s.suo) s.riempi=v; }); return; }
+  pezzi.forEach(s=>{ if (!s.campo&&(soloScritte||!eScritta(s))&&(forza||s.op===undefined)) { const o=Math.max(0.05,v); if (o<1) s.op=o; else delete s.op; } });
+}
+// La descrizione del blocco, che Claude rilegge e ridisegna, tiene l'opacità data dopo
+function descriviOpacita(bd, v, linee) {
+  const k=linee?'opacitalinee':'opacita';
+  if (!linee) bd=bd.replace(/(\sriempi=)("[^"]*"|\S+)/,(t,a,b)=>a+b.replace(/:[\d.,]+%?(?=["\s;]|$)/g,''));
+  return bd.replace(new RegExp(`\\s${k}=("[^"]*"|\\S+)`),'')+` ${k}=${Math.round(v*100)/100}`;
+}
+
+const selTutti=()=>[...sel.items.strokes,...sel.items.highlighters,...sel.items.shapes];
+function livelloSelezione(dove) {
+  if (!sel.items) return;
+  const prima=selTutti(), m=nuovoLivello(tab(),prima,dove);
+  if (!m) return;
+  pushUndo(); detachSelection();
+  selTutti().forEach((s,i)=>{ s.seq=m.get(prima[i]); });
+  itemsChanged(sel.items); state.dirty=true;
+}
+function opacitaSelezione() {
+  const l=selTutti(), z=l.find(s=>s.campo)||l.find(s=>s.op!==undefined);
+  return Math.round(100*(z ? z.campo?z.riempi:z.op : 1));
+}
+let sfumando=false;
+function sfumaSelezione(v) {
+  if (!sel.items) return;
+  if (!sfumando) { pushUndo(); detachSelection(); sfumando=true; }   // un solo Annulla per tutta la corsa del cursore
+  const gruppi=new Map();
+  for (const s of selTutti()) { const g=s.bl||s; gruppi.set(g,[...(gruppi.get(g)||[]),s]); }
+  for (const g of gruppi.values()) { sfuma(g,v,false,true); g.forEach(s=>{ if (s.bd) s.bd=descriviOpacita(s.bd,v); }); }
+  itemsChanged(sel.items); state.dirty=true;
+}
+
 function positionSelMinibar() {
   const minibar=document.getElementById('sel-minibar');
   if (!sel.bbox||!sel.items) { minibar.style.display='none'; return; }
   if (sel.items.strokes.length+sel.items.highlighters.length+sel.items.shapes.length===0) { minibar.style.display='none'; return; }
   minibar.style.display='flex';
+  if (!sfumando) { const v=opacitaSelezione(), c=document.getElementById('sel-opacita'); if (+c.value!==v) c.value=v; document.getElementById('sel-opacita-v').textContent=v+'%'; }
   const tl=worldToScreen(sel.bbox.x,sel.bbox.y), br=worldToScreen(sel.bbox.x+sel.bbox.w,sel.bbox.y+sel.bbox.h);
   const bCx=(tl.x+br.x)/2, miniW=minibar.offsetWidth||70;
   let top=br.y+10;
@@ -1199,6 +1333,8 @@ function hitTestStrokeByPoint(stroke, sx, sy) {
 }
 
 function hitTestShape(s, sx, sy) {
+  if (s.campo) { const p=toWorld(sx,sy); return s.riempi>0&&pointInPoly(p.x,p.y,s.v); }   // zona colorata
+  if (s.muta) return false;                // griglie e campiture di Claude
   if (s.type==='text') {
     const pts=textBboxPoints(s);
     const tl=worldToScreen(pts[0].x,pts[0].y), br=worldToScreen(pts[1].x,pts[1].y);
@@ -1212,6 +1348,7 @@ function hitTestShape(s, sx, sy) {
     const segs=isOpen?sv.length-1:sv.length;
     for (let i=0;i<segs;i++) {
       const a=sv[i], b=sv[(i+1)%sv.length];
+      if (s.v[(i+1)%sv.length].salto) continue;
       if (distToSegSq(sx,sy,a.x,a.y,b.x,b.y)<M*M) return true;
     }
     if (!isOpen&&sv.length>=3) {
@@ -1243,16 +1380,8 @@ function hitTestShape(s, sx, sy) {
 
 function hitTestAnyItem(sx, sy) {
   const tb=tab();
-  // Shapes (reverse order = top-first)
-  for (let i=tb.shapes.length-1;i>=0;i--) {
-    if (hitTestShape(tb.shapes[i],sx,sy)) return {type:'shape',item:tb.shapes[i]};
-  }
-  // Strokes (reverse order)
-  for (let i=tb.strokes.length-1;i>=0;i--) {
-    if (hitTestStrokeByPoint(tb.strokes[i],sx,sy)) return {type:'stroke',item:tb.strokes[i]};
-  }
-  for (let i=tb.highlighters.length-1;i>=0;i--) {
-    if (hitTestStrokeByPoint(tb.highlighters[i],sx,sy)) return {type:'hl',item:tb.highlighters[i]};
+  for (const s of inOrdine(tb).reverse()) {       // dal livello più alto
+    if (s.type ? hitTestShape(s,sx,sy) : hitTestStrokeByPoint(s,sx,sy)) return {type:s.type?'shape':tb.highlighters.includes(s)?'hl':'stroke',item:s};
   }
   return null;
 }
@@ -1356,7 +1485,7 @@ function pointEraserApply(sx, sy) {
   const newHL=splitList(tb.highlighters);
   // Shapes: whole-object deletion (splitting a polygon geometrically is ill-defined)
   const newShapes=tb.shapes.filter(s=>{
-    if(hitTestShape(s,sx,sy)){changed=true;return false;}return true;
+    if(!s.campo&&hitTestShape(s,sx,sy)){changed=true;return false;}return true;
   });
 
   if (changed) {
@@ -1497,16 +1626,11 @@ function bakeScene(t) {
   if(t.gridEnabled) drawGrid(t);
   // Only what intersects the screen gets drawn
   const vx0=-tx/scale, vy0=-ty/scale, vx1=(baked.width-tx)/scale, vy1=(baked.height-ty)/scale;
-  const _all=[...t.highlighters,...t.strokes,...t.shapes].sort((a,b)=>(a.seq||0)-(b.seq||0));
-  for(const s of _all){
-    if(s===curStroke) continue;
-    if(s.type){ renderShape(s); continue; }
-    if(s.points.length>1){
-      const b=strokeGeom(s).bbox;
-      if(b.x1<vx0||b.x0>vx1||b.y1<vy0||b.y0>vy1) continue;
-    }
-    drawStroke(s);
-  }
+  disegnaInsieme(inOrdine(t).filter(s=>{
+    if(s.type||s.points.length<2) return true;
+    const b=strokeGeom(s).bbox;
+    return !(b.x1<vx0||b.x0>vx1||b.y1<vy0||b.y0>vy1);
+  }));
   ctx.restore();
   ctx=realCtx;
 }
@@ -1530,6 +1654,7 @@ function render() {
     if(arr[arr.length-1]===curStroke) drawStroke(curStroke);
   }
   if (ss.preview) renderShape(ss.preview);
+  if (window.Voce) Voce.fotogramma(); // blocchi di Claude che stanno comparendo
   if (ss.drawing && state.activeTool==='polygon') renderPolyProgress();
   ctx.restore();
   drawLaser();
@@ -1802,7 +1927,7 @@ function repositionPanels() {
     const groups = {};
     ALL_PANELS.forEach(p => {
       const edge = p.dataset.edge, zone = p.dataset.zone || 'center';
-      if (!edge || edge==='float') return;
+      if (!edge || edge==='float' || p.classList.contains('via')) return;
       const key = edge+':'+zone;
       if (!groups[key]) groups[key] = {edge, zone, panels:[]};
       groups[key].panels.push(p);
@@ -2423,8 +2548,10 @@ document.addEventListener('pointerdown', e => {
 
 document.getElementById('btn-add-color').addEventListener('click', e => {
   openCustomColorPicker(e.currentTarget, state.activeColor, c => {
-    if (state.customColors.length >= MAX_CUSTOM) state.customColors.shift();
-    state.customColors.push(c);
+    if (!buildColors().some(x => x.toLowerCase() === c.toLowerCase())) {   // già in tavolozza: si sceglie e basta
+      if (state.customColors.length >= MAX_CUSTOM) state.customColors.shift();
+      state.customColors.push(c);
+    }
     selectColor(c);
     renderPalette();
   });
@@ -2433,7 +2560,8 @@ document.getElementById('btn-add-color').addEventListener('click', e => {
 // ─── Background color ────────────────────────────────────────────────────────
 document.getElementById('btn-bg').addEventListener('click', e => {
   openCustomColorPicker(e.currentTarget, tab().bgColor, c => {
-    tab().bgColor = c; renderPalette(); state.dirty = true;
+    if (window.Voce) Voce.sfondo(c); else tab().bgColor = c;
+    renderPalette(); state.dirty = true;
   });
 });
 
@@ -2494,7 +2622,7 @@ function getContentBounds(tabData) {
       case 'cartesian': case 'cartesianQ1': case 'cartesianQ12':
         ex(sh.ox - sh.xl, sh.oy - sh.yu); ex(sh.ox + sh.xr, sh.oy + sh.yd); break;
       case 'text':
-        ex(sh.x, sh.y); ex(sh.x + (sh.fontSize||24)*6, sh.y + (sh.fontSize||24)*1.5); break;
+        for (const p of textBboxPoints(sh)) ex(p.x, p.y); break;
       default:
         if (sh.v) for (const v of sh.v) ex(v.x, v.y);
     }
@@ -2523,9 +2651,7 @@ function renderMinimapCanvas(tabIdx) {
   ctx = mmCtx;
   mmCtx.save();
   mmCtx.setTransform(scale, 0, 0, scale, offX, offY);
-  tabData.highlighters.forEach(s => drawStroke(s));
-  tabData.strokes.forEach(s => drawStroke(s));
-  tabData.shapes.forEach(s => renderShape(s));
+  disegnaInsieme(inOrdine(tabData));
   mmCtx.restore();
   ctx = realCtx;
   updateMinimapViewportRect();
@@ -2625,6 +2751,14 @@ document.getElementById('btn-sel-delete').addEventListener('click', deleteSelect
 document.getElementById('btn-sel-copy').addEventListener('click', copySelection);
 document.getElementById('btn-sel-shrink').addEventListener('click', ()=>scaleSelection(0.8));
 document.getElementById('btn-sel-grow').addEventListener('click', ()=>scaleSelection(1.25));
+document.getElementById('btn-sel-davanti').addEventListener('click', ()=>livelloSelezione('davanti'));
+document.getElementById('btn-sel-dietro').addEventListener('click', ()=>livelloSelezione('dietro'));
+{
+  const c=document.getElementById('sel-opacita');
+  c.addEventListener('input', ()=>{ sfumaSelezione(c.value/100); document.getElementById('sel-opacita-v').textContent=c.value+'%'; });
+  c.addEventListener('change', ()=>{ sfumando=false; c.blur(); });
+  c.addEventListener('keydown', e=>{ if (!e.ctrlKey&&!e.metaKey) e.stopPropagation(); });
+}
 
 // ─── Paste FAB ───────────────────────────────────────────────────────────────
 document.getElementById('paste-fab').addEventListener('click', () => {
@@ -2708,8 +2842,32 @@ function renderPageCanvas(t) {
       ctx.stroke();
       ctx.restore();
     }
-    const all = [...t.highlighters, ...t.strokes, ...t.shapes].sort((a, b2) => (a.seq || 0) - (b2.seq || 0));
-    for (const it of all) { if (it === curStroke) continue; it.type ? renderShape(it) : drawStroke(it); }
+    disegnaInsieme(inOrdine(t));
+  } finally { ctx = realCtx; }
+  return c;
+}
+
+// Il rettangolo (x0, y0, w, h) della pagina su un'immagine larga L, con le coordinate sui bordi:
+// x da 0 a 100 da sinistra, y dal basso nella stessa unità. È quello che vede Claude.
+function renderRitaglio(t, r, L, tag) {
+  const s = L / r.w, B = 26, c = document.createElement('canvas');
+  c.width = L + B; c.height = Math.round(r.h * s) + B;
+  const realCtx = ctx; ctx = c.getContext('2d');
+  try {
+    ctx.fillStyle = t.bgColor; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(B, 0, L, c.height - B); ctx.clip();
+    ctx.setTransform(s, 0, 0, s, B - r.x0 * s, -r.y0 * s);
+    disegnaInsieme(inOrdine(t));
+    ctx.setTransform(1, 0, 0, 1, 0, 0);                    // i nomi dei segni a mano, piccoli, sopra il loro angolo
+    ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+    for (const g of tag || []) { const x = B + (g.x - r.x0) * s, y = Math.max(12, (g.y - r.y0) * s - 2); ctx.fillStyle = '#000'; ctx.fillRect(x - 1, y - 13, ctx.measureText(g.t).width + 2, 14); ctx.fillStyle = '#35e0d0'; ctx.fillText(g.t, x, y); }
+    ctx.restore();
+    ctx.fillStyle = '#777'; ctx.fillRect(0, 0, B, c.height); ctx.fillRect(0, c.height - B, c.width, B);
+    ctx.fillStyle = '#fff'; ctx.font = '13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const u = L / 100, b = c.height - B;
+    for (let k = 10; k < 100; k += 10) { ctx.fillText(k, B + k * u, b + 15); ctx.fillRect(B + k * u, b, 1, 5); }
+    for (let k = 10; k * u < b - 6; k += 10) { ctx.fillText(k, B / 2 - 2, b - k * u); ctx.fillRect(B - 5, b - k * u, 5, 1); }
   } finally { ctx = realCtx; }
   return c;
 }
