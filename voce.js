@@ -849,7 +849,7 @@ window.Voce = (function () {
   const scatola = s => s.points ? (b => ({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h }))(strokeBboxW(s)) : riquadro([s]);
   // Quello che resta fermo attorno a chi si muove
   function intorno(t, bl, mano) {
-    const d = domani(t);
+    const d = domani(t); mano = new Set(mano);
     return [...[...d.bl].filter(([n]) => !bl.has(n)).map(([, r]) => r), ...sciolti(t).filter(s => !mano.has(s) && (!s.points || s.points.length)).map(s => mosso(scatola(s), d.mano.get(s)))];
   }
   // Dove va a finire il riquadro r: un lato, un angolo o il centro dello schermo, oppure rispetto a un blocco o a un segno (q).
@@ -935,7 +935,8 @@ window.Voce = (function () {
         let p = meta(ric, r, `${verso} ${dove_}`, stretto, asse);
         if (p.q && !stretto && !/sopra|sotto/.test(verso) && (p.x + w > v.x1 || p.x < v.x0)) {      // di lato non c'è posto
           const serve = p.x < v.x0 ? v.x0 - p.x : v.x1 - p.x - w, g = p.n && gruppo(t, [p.n]);
-          if (g && g.r && g.r.x0 + serve >= v.x0 && g.r.x1 + serve <= v.x1) {                      // si fa spazio spostando l'altro
+          const mosso_ = g && g.r && { x0: g.r.x0 + serve, y0: g.r.y0, x1: g.r.x1 + serve, y1: g.r.y1 };
+          if (mosso_ && mosso_.x0 >= v.x0 && mosso_.x1 <= v.x1 && libero(largo(mosso_, m.gap * 0.4), intorno(t, g.bl, g.mano))) {   // si fa spazio spostando l'altro, se non finisce su qualcosa
             accoda({ tipo: 'trasla', t, ric, bl: g.bl, mano: new Set(g.mano), dx: serve, dy: 0 });
             p = meta(ric, r, `${verso} ${dove_}`, false, asse);
           } else p = meta(ric, r, `sotto ${dove_}`, false, asse);                                  // non ci sta nemmeno così: sotto

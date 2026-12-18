@@ -898,6 +898,42 @@ window.Figure = function (K) {
     if (si(o.soluzione)) forme.push({ ...fFormula(soluzione(tratti(buono), val, X, pi), 0, fondo + H * 0.7, m.fs, m.base), dopo: true });
     return forme;
   }
+  // La parabola delle disequazioni di secondo grado come la disegna l'insegnante: solo l'asse x, gli zeri in verde
+  // col valore accanto, in rosso con un + i tratti sopra l'asse, in blu con un − quelli sotto. È uno schema, non è in scala.
+  function parabola(a, m) {
+    const { o } = a;
+    let s = a.str[0] || errore('Per la parabola manca il trinomio.'), dove = (o.dove || '').replace(/≥/, '>=').replace(/≤/, '<=');
+    const rel = /^(.*?)\s*(<=|>=|≤|≥|<|>)\s*0\s*$/.exec(s);         // scritta come disequazione: "x^2-3x+2>0"
+    if (rel) { s = rel[1]; dove = dove || rel[2].replace('≥', '>=').replace('≤', '<='); }
+    const f = leggi(s).f, C = f(0), A = (f(1) + f(-1)) / 2 - C, B = (f(1) - f(-1)) / 2;
+    if (!(Math.abs(A) > 1e-9) || Math.abs(f(3) - (9 * A + 3 * B + C)) > 1e-6 * (1 + Math.abs(f(3)))) errore('Per la parabola serve un trinomio di secondo grado.');
+    const D = B * B - 4 * A * C, eps = 1e-9 * (B * B + Math.abs(4 * A * C) + 1);
+    const val = D > eps ? [(-B - Math.sqrt(D)) / (2 * A), (-B + Math.sqrt(D)) / (2 * A)].sort((p, q) => p - q) : D >= -eps ? [-B / (2 * A)] : [], N = val.length;
+    const H = m.fs * 0.78, w = H * 0.12, v = A > 0 ? -1 : 1;         // v: sullo schermo i rami vanno in su (−1) o in giù
+    const rosso = K.colore('rosso'), blu = K.colore('blu'), verde = K.colore('verde'), tinta = q => q > 0 ? rosso : blu;
+    // g(x): quanto la curva sta dalla parte dei rami, con il vertice in x = 0
+    const d = N === 2 ? 1.9 * H : 0, g0 = N === 2 ? -1.9 * H : N === 1 ? 0 : 1.3 * H, alto = 4.2 * H + Math.max(0, g0);
+    const k = N === 2 ? -g0 / (d * d) : 4.2 * H / (2.3 * H) ** 2, g = x => k * x * x + g0, largo = h => Math.sqrt((h - g0) / k);
+    const pezzo = (x0, x1, col) => curva(fra(25, i => { const x = x0 + (x1 - x0) * i / 24; return { x, y: v * g(x) }; }), col, w * 1.3);
+    const X = largo(alto), hs = Math.max(1.6 * H, g0 + H), xs = largo(hs) + 1.5 * H;   // dove stanno i segni dei rami
+    const et = val.map(z => etichetta(esatto(z, false), H, w));
+    const L = Math.max(xs + 1.2 * H, ...et.map(e => d + e.w + 0.8 * H)), forme = [curva([{ x: -L, y: 0 }, { x: L, y: 0 }], m.base, w)];
+    if (N === 2) forme.push(pezzo(-X, -d, tinta(A)), pezzo(-d, d, tinta(-A)), pezzo(d, X, tinta(A)));
+    else forme.push(pezzo(-X, X, tinta(A)));
+    const zx = N === 2 ? [-d, d] : N ? [0] : [];
+    zx.forEach(x => forme.push({ ...campita(arco({ x, y: 0 }, H * 0.36, 0, 2 * Math.PI, 28), verde, 1), muta: false, dopo: true }));
+    // i valori dalla parte dell'arco, all'esterno degli zeri; con uno zero solo, dalla parte libera
+    et.forEach((e, i) => { const y = -v * (H * (N === 2 ? 0.4 : 0.55) + (v < 0 ? e.su : e.giu)); forme.push(e.metti(N === 2 ? (i ? d + H * 0.4 : -d - H * 0.4 - e.w) : -e.w / 2, y, verde)); });
+    const segno = (q, x, y, n, c) => forme.push(segnato(q > 0 ? ['+a', '+b'][n] : ['−a', '−b'][n], x, y, H * c, tinta(q), w * 1.15));
+    segno(A, -xs, v * hs, 0, 1.5); segno(A, xs, v * hs, 1, 1.5);
+    if (N === 2) segno(-A, 0, -v * H * 0.9, 0, 1.35);
+    if (!dove || !si(o.soluzione)) return forme;
+    if (!/^[<>]/.test(dove)) errore('Per la soluzione serve sapere se si cerca maggiore o minore di zero.');
+    const esito = N === 2 ? [A, -A, A] : fra(N + 1, () => A), buono = fra(2 * N + 1, i => i % 2 ? dove.includes('=') : (dove[0] === '>') === (esito[i / 2] > 0));
+    const sotto = v < 0 ? Math.max(0, -g0, ...et.map(e => H * 0.55 + e.su + e.giu)) : alto;
+    forme.push({ ...fFormula(soluzione(tratti(buono), val, null, false), -L, sotto + H * 0.9, m.fs, m.base), dopo: true });
+    return forme;
+  }
   // L'intersezione come la disegna l'insegnante: verticali tratteggiate, una linea per condizione, campitura interrotta
   // sulle linee dove ci sono tutte, e sotto NO o SI colonna per colonna
   function intervalli(a, m) {
@@ -1397,7 +1433,7 @@ window.Figure = function (K) {
   }
 
   const DISEGNI = {
-    grafico, tabella, segni, intervalli, figura, poligono, circonferenza, goniometrica, solido, inclinato, corpo, vettori, insiemi, barre, torta,
+    grafico, tabella, segni, parabola, intervalli, figura, poligono, circonferenza, goniometrica, solido, inclinato, corpo, vettori, insiemi, barre, torta,
     quadrato: quadrilatero('quadrato'), rettangolo: quadrilatero('rettangolo'), rombo: quadrilatero('rombo'), parallelogramma: quadrilatero('parallelogramma'), trapezio: quadrilatero('trapezio'),
   };
   return { argomenti, opac, leggi, numero, esatto, condizione, zeri, culmini, relazione, misto, muovi, mate, COSTR, DISEGNI };
