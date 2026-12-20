@@ -223,7 +223,7 @@ window.Voce = (function () {
     for (const s of forme) transformShapeCoords(s, deepCloneShape(s), (x, y) => ({ x: x + dx, y: y + dy }));
   }
 
-  const F = Figure({ impagina, unaBarra, tinta, pieno, centrata, fFormula, fTesto, larghezzaTesto, ascesa, aCapo, riquadro, CORPO, colore, fondo: () => tab().bgColor });
+  const F = Figure({ impagina, unaBarra, tinta, pieno, centrata, fFormula, fTesto, larghezzaTesto, ascesa, aCapo, riquadro, CORPO, colore, risolviTriangolo, fondo: () => tab().bgColor });
 
   // ─── Triangolo ─────────────────────────────────────────────────────────────
   // Restituisce { l: {a,b,c}, g: {A,B,C} } o lancia un errore da mostrare.
@@ -259,96 +259,6 @@ window.Voce = (function () {
     if (!(l.a + l.b + l.c - 2 * m > m * 1e-6)) impossibile();
     const ang = (a, b, c) => acos((b * b + c * c - a * a) / (2 * b * c));
     return { l, g: { A: ang(l.a, l.b, l.c), B: ang(l.b, l.a, l.c), C: ang(l.c, l.a, l.b) } };
-  }
-
-  function triangolo(arg, m) {
-    const d = {};
-    for (const [, k, v] of arg.matchAll(/(?:^|\s)([abcABC])\s*=\s*(\d+(?:[.,]\d+)?)/g)) d[k] = parseFloat(v.replace(',', '.'));
-    const nomi = ((arg.match(/nomi\s*=\s*"?([^\s"]+)/) || [])[1] || 'A,B,C').split(',');
-    const et = (arg.match(/lati\s*=\s*"([^"]*)"/) || arg.match(/lati\s*=\s*(\S+)/) || [])[1];
-    const lati = et ? et.split(et.includes(';') ? ';' : ',').map(s => s.trim()) : ['a', 'b', 'c'].map(k => d[k] ? String(d[k]).replace('.', '{,}') : '');
-    const { l, g } = risolviTriangolo(d);
-
-    // Con un angolo retto: in basso a sinistra, coi cateti orizzontale e verticale.
-    // Altrimenti la base è il lato più lungo, così il vertice in alto resta sopra la base.
-    const V = { A: 'a', B: 'b', C: 'c' }, tre = ['A', 'B', 'C'];
-    const retto = tre.find(k => Math.abs(g[k] - 90) < 0.05);
-    let sx, dx, su;
-    if (retto) {
-      const [p, q] = tre.filter(k => k !== retto);               // lato retto–p = quello di fronte a q
-      [dx, su] = l[V[q]] >= l[V[p]] ? [p, q] : [q, p];           // il cateto lungo in orizzontale
-      sx = retto;
-    } else {
-      su = tre.reduce((p, k) => l[V[k]] > l[V[p]] + 1e-9 ? k : p, 'C');
-      [sx, dx] = tre.filter(k => k !== su);
-    }
-    const base = l[V[su]], fianco = l[V[dx]];                    // sx–dx e sx–su
-    const P = { [sx]: { x: 0, y: 0 }, [dx]: { x: base, y: 0 }, [su]: { x: fianco * Math.cos(gradi(g[sx])), y: -fianco * Math.sin(gradi(g[sx])) } };
-    const k = Math.min(m.figL / base, m.figA / -P[su].y);
-    for (const q of tre) { P[q].x *= k; P[q].y *= k; }
-    const c = { x: (P.A.x + P.B.x + P.C.x) / 3, y: (P.A.y + P.B.y + P.C.y) / 3 };
-    const corto = Math.min(l.a, l.b, l.c) * k;
-    const curva = v => ({ type: 'curva', closed: false, v, strokeColor: m.figura, strokeWidth: m.tratto * 0.7 });
-
-    const dentro = F.argomenti(arg).o.riempi, [tp, op] = (dentro || '').split(':');   // riempi=giallo:0.4
-    const forme = [...(dentro ? [{ ...curva([sx, dx, su].map(q => ({ ...P[q] }))), strokeWidth: 0, strokeColor: tinta(tp) ? pieno(tp) : m.figura, riempi: F.opac(op) ?? 0.22, suo: op !== undefined, campo: true, muta: true, vera: !!tinta(tp) }] : []),
-      { type: 'polygon', v: [{ ...P[sx] }, { ...P[dx] }, { ...P[su] }], closed: true, vera: !!m.linea, strokeColor: m.linea || m.figura, strokeWidth: m.tratto }];
-    for (const q of tre) {
-      const O = P[q];
-      const [u, w] = tre.filter(z => z !== q).map(z => { const n = Math.hypot(P[z].x - O.x, P[z].y - O.y); return { x: (P[z].x - O.x) / n, y: (P[z].y - O.y) / n }; });
-      if (q === retto) {
-        const r = Math.min(m.fs * 0.6, corto * 0.2);
-        forme.push(curva([{ x: O.x + u.x * r, y: O.y + u.y * r }, { x: O.x + (u.x + w.x) * r, y: O.y + (u.y + w.y) * r }, { x: O.x + w.x * r, y: O.y + w.y * r }]));
-      } else if (d[q] && Math.abs(d[q] - g[q]) < 0.5) {           // angolo dato: arco e misura
-        const r = Math.min(m.fs * 1.1, corto * 0.28), a0 = Math.atan2(u.y, u.x);
-        let da = Math.atan2(w.y, w.x) - a0;
-        if (da > Math.PI) da -= 2 * Math.PI;
-        if (da < -Math.PI) da += 2 * Math.PI;
-        forme.push(curva(Array.from({ length: 17 }, (_, i) => ({ x: O.x + r * Math.cos(a0 + da * i / 16), y: O.y + r * Math.sin(a0 + da * i / 16) }))));
-        const f = impagina(String(Math.round(g[q] * 10) / 10).replace('.', '{,}') + '^\\circ'), s = m.fs * 0.72, bis = a0 + da / 2;
-        const stretto = (f.h * s / CORPO / 2) / Math.sin(Math.abs(da) / 2);   // negli angoli piccoli la misura va più in là
-        const R = Math.max(stretto, r + s * 0.3) + (f.w * Math.abs(Math.cos(bis)) + f.h * Math.abs(Math.sin(bis))) * s / CORPO / 2;
-        forme.push(centrata(f, O.x + R * Math.cos(bis), O.y + R * Math.sin(bis), s, m.figura));
-      }
-    }
-    const fuori = (p, n, tex, s, gap) => {                        // etichetta spinta fuori lungo n
-      if (!tex) return;
-      let f;
-      try { f = impagina(tex); } catch (e) { return; }
-      const e = gap + (f.w * Math.abs(n.x) + f.h * Math.abs(n.y)) * s / CORPO / 2;
-      forme.push(centrata(f, p.x + n.x * e, p.y + n.y * e, s, m.figura));
-    };
-    const voce = k => ((arg.match(new RegExp(k + '\\s*=\\s*"?([^"\\s]+)')) || [])[1] || ''), vertici = k => tre.filter((q, i) => voce(k).split(/[,;]/).includes(nomi[i]) || voce(k) === 'tutte');
-    const segno = (a, b, c) => forme.push({ ...curva([a, b]), strokeColor: colore(c), strokeWidth: m.tratto * 0.8 }), C_ = F.COSTR, cerchio = (o, r) => forme.push({ ...curva(Array.from({ length: 73 }, (_, i) => ({ x: o.x + r * Math.cos(i * Math.PI / 36), y: o.y + r * Math.sin(i * Math.PI / 36) }))), strokeColor: colore('blu') });
-    const piedi = [];
-    for (const [k, f, col, let_] of [['altezze?', (q, r, s) => C_.piede([q, r, s]), 'giallo', 'H'], ['mediane?', (q, r, s) => C_.medio([r, s]), 'verde', 'M'], ['bisettrici?e?', (q, r, s) => C_.bisettrice([r, q, s]), 'viola', 'K']]) {
-      const vv = vertici(k);
-      for (const q of vv) {
-        const [r, s] = tre.filter(z => z !== q).map(z => P[z]), H = f(P[q], r, s);
-        segno(P[q], H, col);
-        if (let_ === 'H') {
-          const b = Math.hypot(r.x - H.x, r.y - H.y) > Math.hypot(s.x - H.x, s.y - H.y) ? r : s, e = m.fs * 0.4, u = { x: (b.x - H.x), y: (b.y - H.y) }, w = { x: P[q].x - H.x, y: P[q].y - H.y }, hu = Math.hypot(u.x, u.y), hw = Math.hypot(w.x, w.y);
-          if (hw > 1e-6) forme.push(curva([{ x: H.x + u.x / hu * e, y: H.y + u.y / hu * e }, { x: H.x + u.x / hu * e + w.x / hw * e, y: H.y + u.y / hu * e + w.y / hw * e }, { x: H.x + w.x / hw * e, y: H.y + w.y / hw * e }]));
-        }
-        piedi.push([H, r, s, vv.length > 1 ? `${let_}_${nomi[tre.indexOf(q)]}` : let_, col]);
-      }
-    }
-    if (/inscritta/.test(arg)) { const I = C_.incentro([P.A, P.B, P.C]), T = C_.piede([I, P.A, P.B]); cerchio(I, Math.hypot(T.x - I.x, T.y - I.y)); }
-    if (/circoscritta/.test(arg)) { const O = C_.circocentro([P.A, P.B, P.C]); cerchio(O, Math.hypot(P.A.x - O.x, P.A.y - O.y)); }
-    for (const [H, r, s, t, col] of piedi) {
-      const n = { x: s.y - r.y, y: r.x - s.x }, h = Math.hypot(n.x, n.y), v = n.x * (H.x - c.x) + n.y * (H.y - c.y) < 0 ? -1 : 1, f = impagina(t), e = m.fs * 0.15 + (f.w * Math.abs(n.x / h) + f.h * Math.abs(n.y / h)) * m.fs * 0.8 / CORPO / 2;
-      forme.push(centrata(f, H.x + v * n.x / h * e, H.y + v * n.y / h * e, m.fs * 0.8, colore(col)));
-    }
-    tre.forEach((q, i) => {
-      const n = { x: P[q].x - c.x, y: P[q].y - c.y }, h = Math.hypot(n.x, n.y);
-      fuori(P[q], { x: n.x / h, y: n.y / h }, nomi[i], m.fs, m.fs * 0.18);
-      const [r, s] = tre.filter(z => z !== q).map(z => P[z]);
-      const mezzo = { x: (r.x + s.x) / 2, y: (r.y + s.y) / 2 }, k0 = piedi.some(([H]) => Math.hypot(H.x - mezzo.x, H.y - mezzo.y) < Math.hypot(r.x - s.x, r.y - s.y) * 0.1) ? 0.25 : 0.5;   // in mezzo c'è il piede della mediana
-      const M = { x: r.x + (s.x - r.x) * k0, y: r.y + (s.y - r.y) * k0 }, t = { x: s.y - r.y, y: r.x - s.x }, ht = Math.hypot(t.x, t.y);
-      const v = (t.x * (M.x - c.x) + t.y * (M.y - c.y)) < 0 ? -1 : 1;
-      fuori(M, { x: v * t.x / ht, y: v * t.y / ht }, lati[i], m.fs * 0.92, m.fs * 0.28);
-    });
-    return forme;
   }
 
   // ─── Posto sulla pagina ────────────────────────────────────────────────────
@@ -626,7 +536,7 @@ window.Voce = (function () {
   }
 
   // ─── Comandi ───────────────────────────────────────────────────────────────
-  const COMANDO = new RegExp(`^(titolo|testo|formula|passo|triangolo|${Object.keys(F.DISEGNI).join('|')}|cambia|colore|font|grandezza|opacita|livello|sposta|allinea|disponi|stile|penna|sfondo|pannelli|togli|evidenzia|pulisci|chiedi|niente)(?:\\s+(.*))?$`);
+  const COMANDO = new RegExp(`^(titolo|testo|formula|passo|${Object.keys(F.DISEGNI).join('|')}|cambia|colore|font|grandezza|opacita|livello|sposta|allinea|disponi|stile|penna|sfondo|pannelli|togli|evidenzia|pulisci|chiedi|niente)(?:\\s+(.*))?$`);
   const PULISCI = /pulisc|pulit|(?:cancell\w*|togli|leva|via)\s+(?:tutt|la\s+(?:lavagna|pagina))|ricominc|svuot|azzer/i;
 
   function comando(ric, riga) {
@@ -1002,7 +912,7 @@ window.Voce = (function () {
       if (!m.mappa) { avvisa('Non trovo la figura su cui disegnare.', riga); return; }
     }
     let forme;
-    try { forme = nome === 'triangolo' ? triangolo(arg, m) : DIS(a, m); }
+    try { forme = DIS(a, m); }
     catch (e) { avvisa(e instanceof TypeError || e instanceof RangeError ? 'Non sono riuscito a disegnarlo.' : e.message, riga + (e instanceof TypeError ? ' ' + e.stack : '')); return; }
     if (!forme.length) return;
     if (forme.some(s => s.v && s.v.some(p => !Number.isFinite(p.x + p.y)))) { avvisa('Non sono riuscito a disegnarlo.', riga); return; }

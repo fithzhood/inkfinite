@@ -13,7 +13,7 @@ window.Figure = function (K) {
   // ─── Argomenti di un comando ───────────────────────────────────────────────
   // "stringa":colore, chiave=valore, parole sciolte
   function argomenti(arg) {
-    const a = { str: [], col: [], o: {}, parole: [] };
+    const a = { str: [], col: [], o: {}, parole: [], testo: arg };
     for (const [, k, kq, kv, s, c, p] of arg.matchAll(/([a-zàèéìòù]+)=(?:"([^"]*)"|(\S+))|"([^"]*)"(?::([#\wàèéìòù-]+))?|(\S+)/gi)) {
       if (k) a.o[k.toLowerCase()] = kq ?? kv;
       else if (s !== undefined) { a.str.push(s); a.col.push(c); }
@@ -244,7 +244,7 @@ window.Figure = function (K) {
     s = s.replace(/(?<![\p{L}\\])pi greco(?!\p{L})/giu, 'pi').replace(/(?<![\p{L}\\])(alfa|beta|gamma|delta|teta|omega|fi|pi)(?!\p{L})/giu, g => ({ alfa: '\\alpha ', beta: '\\beta ', gamma: '\\gamma ', delta: '\\delta ', teta: '\\theta ', omega: '\\omega ', fi: '\\varphi ', pi: '\\pi ' })[g.toLowerCase()]);
     s = s.replace(/(\d)\s*\*?\s*(?=\\(?:pi|alpha|beta|gamma|delta|theta|omega|varphi) )/g, '$1').replace(/\(([^()]+)\)\s*\/\s*(\d+)/g, '\\frac{$1}{$2}')   // 2pi/3, a/2, (a+b)/2
       .replace(/(?<![\p{L}\d}])(\d*(?:\\(?:pi|alpha|beta|gamma|delta|theta|omega|varphi) |\p{L})|\d+)\s*\/\s*(\d+)(?![\d.,{])/gu, '\\frac{$1}{$2}');
-    s = s.replace(/(^|[^\\\p{L}])(\p{L}[\p{L}'’]+(?:\s+\p{L}[\p{L}'’]+)*)/gu, (t, a, w) => /^(\p{Lu}'+|\p{Lu}{2})$/u.test(w) ? t : `${a}\\text{${w}}`);
+    s = s.replace(/(^|[^\\\p{L}])(\p{L}[\p{L}'’]+(?:\s+\p{L}[\p{L}'’]+)*)/gu, (t, a, w) => /^(\p{L}['’]+|\p{Lu}{2})$/u.test(w) ? t.replace(/’/g, "'") : `${a}\\text{${w}}`);
     return s.replace(/\s+(?=[\d\\(])|(?<=\d)\s+/g, '\\ ');
   }
   const tex = s => { try { return impagina(s); } catch (e) { return impagina(`\\text{${s.replace(/[\\{}$^_#%&~]/g, ' ')}}`); } };
@@ -255,16 +255,17 @@ window.Figure = function (K) {
     const f = tex(testo), e = gap + (f.w * Math.abs(n.x) + f.h * Math.abs(n.y)) * corpo / CORPO / 2;
     return [centrata(f, p.x + n.x * e, p.y + n.y * e, corpo, colore)];
   }
-  // Sceglie il posto più libero attorno a p: meno punti coperti, niente etichette sopra altre
+  // Sceglie il posto più libero attorno a p: meno linee coperte, lontano dalle altre etichette
+  const vicine = (r, o, pad) => o.x0 - pad < r.x1 && o.x1 + pad > r.x0 && o.y0 - pad < r.y1 && o.y1 + pad > r.y0;
+  const coperti = (r, punti, s) => { let n = 0; for (const v of punti) if (v.x > r.x0 - s && v.x < r.x1 + s && v.y > r.y0 - s && v.y < r.y1 + s) n++; return n; };
   function posa(p, testo, corpo, gap, colore, st, preferiti = [45, 135, -45, -135, 90, -90, 0, 180]) {
-    const f = tex(testo);
+    const f = tex(testo), kk = corpo / CORPO / 2;
     let meglio = null, minimo = Infinity;
-    preferiti.forEach((g, i) => [gap, gap * 2.4].forEach((d, j) => {
-      const n = { x: Math.cos(gradi(g)), y: -Math.sin(gradi(g)) }, kk = corpo / CORPO / 2;
-      const q = { x: p.x + n.x * d + Math.sign(Math.round(n.x * 9)) * f.w * kk, y: p.y + n.y * d + Math.sign(Math.round(n.y * 9)) * f.h * kk }, r = scatola(f, q, corpo);
-      const s = corpo * 0.1, sopra = v => v.x > r.x0 - s && v.x < r.x1 + s && v.y > r.y0 - s && v.y < r.y1 + s;
-      let costo = i * 0.6 + j * 2.5 + st.punti.filter(sopra).length * 3;
-      for (const o of st.scatole) if (o.x0 < r.x1 && o.x1 > r.x0 && o.y0 < r.y1 && o.y1 > r.y0) costo += 60;
+    preferiti.forEach((g, i) => [gap, gap * 2.4, gap * 4.5].forEach((d, j) => {
+      const n = { x: Math.cos(gradi(g)), y: -Math.sin(gradi(g)) }, e = d + (f.w * Math.abs(n.x) + f.h * Math.abs(n.y)) * kk;
+      const q = { x: p.x + n.x * e, y: p.y + n.y * e }, r = scatola(f, q, corpo);
+      let costo = i * 0.6 + j * 2.5 + coperti(r, st.punti, corpo * 0.1) * 3;
+      for (const o of st.scatole) if (vicine(r, o, corpo * 0.25)) costo += 60;
       if (st.quadro && (r.x0 < st.quadro.x0 || r.x1 > st.quadro.x1 || r.y0 < st.quadro.y0 || r.y1 > st.quadro.y1)) costo += 40;
       if (costo < minimo) { minimo = costo; meglio = { q, r }; }
     }));
@@ -1058,6 +1059,9 @@ window.Figure = function (K) {
     }
     for (const s of voci(o.angoli)) { const [q, t] = due(s), [a, b, c] = scomponi(q).map(pt); S.angoli.push({ a, o: b, b: c, t }); }
     for (const s of voci(o.retti)) { const [a, b, c] = scomponi(s).map(pt); S.angoli.push({ a, o: b, b: c, retto: true }); }
+    // un angolo senza i suoi lati resta per aria: quelli che mancano si tracciano
+    const cè = (O, Q) => { const u = dir(meno(Q, O)), L = dist(O, Q), e = L * 1e-3; return S.segm.some(z => { const h = piede(O, z.a, z.b); if (dist(h, O) > e || (!z.retta && (h.x - z.a.x) * (z.b.x - h.x) + (h.y - z.a.y) * (z.b.y - h.y) < -e * e)) return false; return [z.a, z.b].some(q => { const d = meno(q, O); return d.x * u.x + d.y * u.y > L * 0.2 && Math.abs(d.x * u.y - d.y * u.x) < e * 5; }) || (z.retta && Math.abs((z.b.x - z.a.x) * u.y - (z.b.y - z.a.y) * u.x) < 1e-3 * dist(z.a, z.b)); }); };
+    if (o.angoli || o.retti) for (const z of S.angoli.slice()) for (const Q of [z.a, z.b]) if (dist(z.o, Q) > 1e-9 && !cè(z.o, Q)) S.segm.push({ a: z.o, b: Q });
     for (const s of voci(o.etichette)) {
       const [q, t] = due(s), n = scomponi(q);
       if (n.length >= 2) S.lati.push({ a: pt(n[0]), b: pt(n[1]), t }); else S.nomi[n[0]] = t;
@@ -1116,31 +1120,42 @@ window.Figure = function (K) {
       const x = { tratti: s.tratti, op: s.op, vera: certa(s.col) }; metti(liv(s, 99), ...(s.freccia ? freccia(a, b, tratto(s.col), w * 1.15, x) : [curva([a, b], tratto(s.col), w * (s.sottile ? 0.6 : 1), x)]));
       segna([a, b]);
     }
+    const misure = [];
     for (const a of S.angoli) {
       const O = T(a.o), u = dir(meno(T(a.a), O)), v = dir(meno(T(a.b), O)), corto = Math.min(dist(O, T(a.a)), dist(O, T(a.b)));
       if (a.retto) { const r = Math.min(m.fs * 0.5, corto * 0.25); forme.push(curva([piu(O, u, r), piu(piu(O, u, r), v, r), piu(O, v, r)], m.figura, w * 0.7)); segna([piu(O, u, r), piu(piu(O, u, r), v, r), piu(O, v, r)]); continue; }
       const r = Math.min(m.fs * 1.1, corto * 0.35), a0 = Math.atan2(-u.y, u.x); let d = Math.atan2(-v.y, v.x) - a0;
       if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI;
-      const va = arco(O, r, a0, a0 + d, 20); forme.push(curva(va, col(a.col, K.colore('giallo')), w * 0.8)); segna(va);
-      if (a.t) {
-        const f = tex(mate(a.t)), s = m.fs * 0.72, b = a0 + d / 2, stretto = f.h * s / CORPO / 2 / Math.max(0.15, Math.sin(Math.abs(d) / 2));
-        const R = Math.max(stretto, r + s * 0.25) + (f.w * Math.abs(Math.cos(b)) + f.h * Math.abs(Math.sin(b))) * s / CORPO / 2, q = V(O.x + R * Math.cos(b), O.y - R * Math.sin(b));
-        sopra.push(centrata(f, q.x, q.y, s, col(a.col, K.colore('giallo')))); st.scatole.push(scatola(f, q, s));
-      }
+      const colA = a.neutro ? m.figura : col(a.col, K.colore('giallo')), va = arco(O, r, a0, a0 + d, 20); forme.push(curva(va, colA, w * 0.8)); segna(va);
+      if (a.t) misure.push({ a, O, r, a0, d, colA });
+    }
+    // le misure degli angoli dopo tutti gli archi: sulla bisettrice, più in là se lì coprono una linea o un'altra scritta
+    for (const { a, O, r, a0, d, colA } of misure) {
+      const f = tex(mate(a.t)), s = m.fs * 0.72, b = a0 + d / 2, stretto = f.h * s / CORPO / 2 / Math.max(0.15, Math.sin(Math.abs(d) / 2));
+      const R0 = Math.max(stretto, r + s * 0.25) + (f.w * Math.abs(Math.cos(b)) + f.h * Math.abs(Math.sin(b))) * s / CORPO / 2;
+      let meglio, minimo = Infinity;
+      [0, 0.45, 0.95, 1.6, 2.4].forEach((piu_, i) => [0, 0.18, -0.18].forEach((giro, j) => {
+        const bb = b + giro * d, R = R0 + piu_ * s, q = V(O.x + R * Math.cos(bb), O.y - R * Math.sin(bb)), box = scatola(f, q, s);
+        const costo = i * 1.6 + (j ? 1.2 : 0) + coperti(box, st.punti, s * 0.05) * 3 + st.scatole.filter(z => vicine(box, z, s * 0.3)).length * 60;
+        if (costo < minimo) { minimo = costo; meglio = { q, box }; }
+      }));
+      sopra.push(centrata(f, meglio.q.x, meglio.q.y, s, colA)); st.scatole.push(meglio.box);
     }
     for (const [n, p] of Object.entries(S.P)) {                     // un punto col nome in mezzo a un lato: la misura si sposta
       if ((S.nomi[n] ?? n) && !S.lati.some(l => l.a === p || l.b === p)) { const q = T(p); st.scatole.push({ x0: q.x - m.fs * 0.6, y0: q.y - m.fs * 0.6, x1: q.x + m.fs * 0.6, y1: q.y + m.fs * 0.6, prov: true }); }
     }
+    const baric = v => V(v.reduce((s, p) => s + p.x, 0) / v.length, v.reduce((s, p) => s + p.y, 0) / v.length);
     for (const l of S.lati) {
       if (!l.t) continue;
-      const a = T(l.a), b = T(l.b), M = V((a.x + b.x) / 2, (a.y + b.y) / 2), u = dir(meno(b, a)), n = V(u.y, -u.x), fuori = (M.x - c.x) * n.x + (M.y - c.y) * n.y >= -1e-6 ? n : V(-n.x, -n.y);
-      const g0 = Math.atan2(-fuori.y, fuori.x) * 180 / Math.PI;
+      // fuori dal poligono di cui il lato fa parte; per le altre linee, lontano dal centro della figura
+      const pol = S.contorni.find(z => z.n && z.v.some((p, i) => { const q = z.v[(i + 1) % z.v.length]; return (p === l.a && q === l.b) || (p === l.b && q === l.a); })), cc = pol ? T(baric(pol.v.slice(0, pol.v[0] === pol.v[pol.v.length - 1] ? -1 : undefined))) : c;
+      const a = T(l.a), b = T(l.b), M = V((a.x + b.x) / 2, (a.y + b.y) / 2), u = dir(meno(b, a)), n = V(u.y, -u.x), fuori = (M.x - cc.x) * n.x + (M.y - cc.y) * n.y >= -1e-6 ? n : V(-n.x, -n.y);
       const f = tex(mate(l.t)), s = m.fs * 0.85; let meglio, minimo = Infinity;
-      [fuori, V(-fuori.x, -fuori.y)].forEach((z, i) => [0.5, 0.35, 0.65, 0.25].forEach((t, j) => {   // dalla parte libera, di solito fuori
-        const e = m.fs * 0.22 + (f.w * Math.abs(z.x) + f.h * Math.abs(z.y)) * s / CORPO / 2, p = piu(piu(a, meno(b, a), t), z, e), r = scatola(f, p, s);
-        const costo = i * 3 + j * 2 + st.punti.filter(v => v.x > r.x0 && v.x < r.x1 && v.y > r.y0 && v.y < r.y1).length * 3 + st.scatole.filter(q => q.x0 < r.x1 && q.x1 > r.x0 && q.y0 < r.y1 && q.y1 > r.y0).length * 60;
+      [fuori, V(-fuori.x, -fuori.y)].forEach((z, i) => [0.5, 0.38, 0.62, 0.27, 0.73].forEach((t, j) => [0.22, 0.6].forEach((g, h) => {   // dalla parte libera, di solito fuori
+        const e = m.fs * g + (f.w * Math.abs(z.x) + f.h * Math.abs(z.y)) * s / CORPO / 2, p = piu(piu(a, meno(b, a), t), z, e), r = scatola(f, p, s);
+        const costo = i * (pol ? 5 : 3) + Math.ceil(j / 2) * 2 + h * 2.5 + coperti(r, st.punti, 0) * 3 + st.scatole.filter(q => vicine(r, q, s * 0.3)).length * 60;
         if (costo < minimo) { minimo = costo; meglio = { p, r }; }
-      }));
+      })));
       sopra.push(centrata(f, meglio.p.x, meglio.p.y, s, col(l.col))); st.scatole.push(meglio.r);
     }
     st.scatole = st.scatole.filter(q => !q.prov);
@@ -1153,12 +1168,21 @@ window.Figure = function (K) {
       const usato = S.segm.filter(s => s.a === p || s.b === p).length;
       if (S.punti.has(n) || (t && !usato)) sopra.push(pallino(q, w * 1.8, colore));
       if (!t) continue;
-      // prima la direzione più sgombra, poi le altre
-      const ang = [...S.segm.filter(s => s.a === p || s.b === p).map(s => { const z = T(s.a === p ? s.b : s.a); return Math.atan2(q.y - z.y, z.x - q.x) * 180 / Math.PI; })].sort((a, b) => a - b);
-      let g0 = Math.atan2(c.y - q.y, q.x - c.x) * 180 / Math.PI;
-      if (dist(q, c) < m.fs * 0.5 && !ang.length) g0 = -45;
-      if (ang.length > 1) { let gap = 0; ang.forEach((a, i) => { const b = i + 1 < ang.length ? ang[i + 1] : ang[0] + 360; if (b - a > gap + 0.1) { gap = b - a; g0 = (a + b) / 2; } }); }
-      sopra.push(posa(q, mate(t), m.fs * 0.95, m.fs * 0.2, colore, st, [0, 30, -30, 60, -60, 100, -100, 180].map(d => g0 + d)));
+      // i raggi che partono dal punto: i lati che finiscono lì e le linee che ci passano. Il nome va nel vuoto più largo, meglio se verso l'esterno
+      const verso = z => Math.atan2(q.y - z.y, z.x - q.x) * 180 / Math.PI, raggi = [];
+      for (const s of S.segm) {
+        const A = T(s.a), B = T(s.b), da = dist(A, q), db = dist(B, q), h = piede(q, A, B);
+        if (s.a === p || da < 1) { raggi.push(verso(B)); if (s.retta) raggi.push(verso(B) + 180); }
+        else if (s.b === p || db < 1) { raggi.push(verso(A)); if (s.retta) raggi.push(verso(A) + 180); }
+        else if (dist(q, h) < 1.5 && (s.retta || (h.x - A.x) * (B.x - h.x) + (h.y - A.y) * (B.y - h.y) > 0)) raggi.push(verso(A), verso(B));
+      }
+      const ang = [...new Set(raggi.map(a => Math.round(((a % 360) + 360) % 360)))].sort((a, b) => a - b), alCentro = dist(q, c) < m.fs * 0.5, esterno = Math.atan2(c.y - q.y, q.x - c.x) * 180 / Math.PI;
+      let g0 = alCentro ? -45 : esterno, voto = -Infinity;
+      ang.forEach((a, i) => {
+        const b = i + 1 < ang.length ? ang[i + 1] : ang[0] + 360, mezzo = (a + b) / 2, scarto = alCentro ? 0 : Math.abs((((mezzo - esterno) % 360) + 540) % 360 - 180), k = b - a - scarto * 0.3;
+        if (k > voto + 0.1) { voto = k; g0 = mezzo; }
+      });
+      sopra.push(posa(q, mate(t), m.fs * 0.95, m.fs * 0.2, colore, st, [0, 25, -25, 50, -50, 80, -80, 120, -120, 180].map(d => g0 + d)));
     }
     if (S.ordine) forme.sort((a, b) => (a.z ?? 99) - (b.z ?? 99));
     ancora(forme, M ? M.inv : q => V(x0 + q.x / k, y1 - q.y / k));
@@ -1168,6 +1192,43 @@ window.Figure = function (K) {
   const nomiDa = (o, n) => { const d = o.nomi && o.nomi !== 'no' ? o.nomi.split(/[,;\s]+/) : []; return fra(n, i => d[i] || 'ABCDEFGHILMNOPQR'[i]); };
   const latiDa = (S, n, s) => { if (s) s.split(s.includes(';') ? ';' : ',').forEach((t, i) => { if (t.trim() && n[i]) S.lati.push({ a: S.P[n[i]], b: S.P[n[(i + 1) % n.length]], t: t.trim() }); }); };
 
+  // Triangolo dai suoi dati (tre fra lati e angoli). Con un angolo retto: in basso a sinistra, coi cateti orizzontale e verticale;
+  // altrimenti la base è il lato più lungo. Accetta le voci di figura (angoli, etichette, punti…): aggiungerle non lo gira.
+  function triangolo(a, m) {
+    const { o } = a, d = {}, tre = ['A', 'B', 'C'], opp = { A: 'a', B: 'b', C: 'c' };
+    for (const [, k, v] of (a.testo || '').matchAll(/(?:^|\s)([abcABC])\s*=\s*(\d+(?:[.,]\d+)?)/g)) d[k] = parseFloat(v.replace(',', '.'));
+    const N = nomiDa({ nomi: o.nomi }, 3).map((n, i) => n || tre[i]), nome = q => N[tre.indexOf(q)];
+    const lati = o.lati !== undefined ? o.lati.split(o.lati.includes(';') ? ';' : ',').map(t => t.trim()) : ['a', 'b', 'c'].map(k => d[k] ? String(d[k]) : '');
+    const { l, g } = K.risolviTriangolo(d), retto = tre.find(k => Math.abs(g[k] - 90) < 0.05);
+    let sx, dx, su;
+    if (retto) { const [p, q] = tre.filter(k => k !== retto); [dx, su] = l[opp[q]] >= l[opp[p]] ? [p, q] : [q, p]; sx = retto; }   // il cateto lungo in orizzontale
+    else { su = tre.reduce((p, k) => l[opp[k]] > l[opp[p]] + 1e-9 ? k : p, 'C'); [sx, dx] = tre.filter(k => k !== su); }
+    const S = scenaVuota(), P = S.P, base = l[opp[su]], fianco = l[opp[dx]], X = { [sx]: V(0, 0), [dx]: V(base, 0), [su]: V(fianco * Math.cos(gradi(g[sx])), fianco * Math.sin(gradi(g[sx]))) };
+    tre.forEach(q => { P[nome(q)] = X[q]; });
+    const giro_ = [sx, dx, su].map(nome); giro(S, giro_); S.contorni.push({ v: giro_.map(k => P[k]), n: giro_ });
+    for (const q of tre) {
+      const [r, s] = tre.filter(z => z !== q).map(z => X[z]);
+      if (q === retto) S.angoli.push({ a: r, o: X[q], b: s, retto: true });
+      else if (d[q] && Math.abs(d[q] - g[q]) < 0.5) S.angoli.push({ a: r, o: X[q], b: s, t: `${String(Math.round(g[q] * 10) / 10)}°`, neutro: true });   // angolo dato: arco e misura
+    }
+    tre.forEach((q, i) => { const [r, s] = tre.filter(z => z !== q).map(z => X[z]); if (lati[i]) S.lati.push({ a: r, b: s, t: lati[i] }); });
+    const voce = (...k) => k.map(z => o[z]).find(z => z !== undefined) || '', vertici = v => tre.filter((q, i) => v.split(/[,;\s]+/).includes(N[i]) || /^tutt/.test(v));
+    for (const [v, f, colore, let_] of [[voce('altezze', 'altezza'), (q, r, s) => piede(q, r, s), 'giallo', 'H'], [voce('mediane', 'mediana'), (q, r, s) => COSTR.medio([r, s]), 'verde', 'M'], [voce('bisettrici', 'bisettrice'), (q, r, s) => COSTR.bisettrice([r, q, s]), 'viola', 'K']]) {
+      const vv = vertici(v);
+      for (const q of vv) {
+        const [r, s] = tre.filter(z => z !== q).map(z => X[z]), Hp = f(X[q], r, s), suUnVertice = dist(Hp, r) < 1e-9 * base || dist(Hp, s) < 1e-9 * base;
+        const H = suUnVertice ? (dist(Hp, r) < dist(Hp, s) ? r : s) : Hp;
+        S.segm.push({ a: X[q], b: H, col: colore });
+        if (suUnVertice) continue;
+        let k = vv.length > 1 ? `${let_}_${nome(q)}` : let_; while (P[k]) k += "'";
+        P[k] = H; S.colp[k] = colore; if (vv.length > 1) S.nomi[k] = `${let_}_{${nome(q)}}`;
+        if (let_ === 'H') S.angoli.push({ a: X[q], o: H, b: dist(r, H) > dist(s, H) ? r : s, retto: true });
+      }
+    }
+    if (si(o.inscritta)) { const I = COSTR.incentro([X.A, X.B, X.C]); S.cerchi.push({ o: I, r: dist(I, piede(I, X.A, X.B)), col: 'blu' }); }
+    if (si(o.circoscritta)) { const O = circoc(X.A, X.B, X.C); S.cerchi.push({ o: O, r: dist(O, X.A), col: 'blu' }); }
+    return disegna(elementi(S, { ...o, nomi: o.nomi === 'no' ? 'no' : '' }), m);
+  }
   function figura(a, m) { return disegna(elementi({ ...scenaVuota(), libera: true }, a.o), m, { grande: 1.1 }); }
   function poligono(a, m) {
     const { o } = a, n = lim(Math.round(numero(o.n || o.lati || 5)), 3, 20), N = nomiDa(o, n), S = scenaVuota(), O = V(0, 0);
@@ -1433,7 +1494,7 @@ window.Figure = function (K) {
   }
 
   const DISEGNI = {
-    grafico, tabella, segni, parabola, intervalli, figura, poligono, circonferenza, goniometrica, solido, inclinato, corpo, vettori, insiemi, barre, torta,
+    grafico, tabella, segni, parabola, intervalli, triangolo, figura, poligono, circonferenza, goniometrica, solido, inclinato, corpo, vettori, insiemi, barre, torta,
     quadrato: quadrilatero('quadrato'), rettangolo: quadrilatero('rettangolo'), rombo: quadrilatero('rombo'), parallelogramma: quadrilatero('parallelogramma'), trapezio: quadrilatero('trapezio'),
   };
   return { argomenti, opac, leggi, numero, esatto, condizione, zeri, culmini, relazione, misto, muovi, mate, COSTR, DISEGNI };
