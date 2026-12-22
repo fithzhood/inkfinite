@@ -1094,12 +1094,20 @@ window.Voce = (function () {
   }
   // Dove sta il PC. La pagina servita dal PC lo ha in casa. Dentro l'app (che prende la pagina da GitHub Pages)
   // arriva lungo il cavo, su 127.0.0.1: senza cavo non risponde nessuno e Inkfinite resta quello di sempre.
-  // Altrove non lo si cerca nemmeno. ?pc=8421 serve alle prove: un PC su un'altra porta di questa macchina.
+  // Altrove non lo si cerca nemmeno, finché qualcuno non apre la pagina con ?pc=8420: da allora quel browser se lo
+  // ricorda e lo cerca a ogni apertura (il PC di casa aperto dal Museum); ?pc=no glielo fa dimenticare.
+  // Sulla pagina servita dal PC ?pc=8421 serve alle prove: un PC su un'altra porta di questa macchina.
   const PC = (() => {
-    const prova = new URLSearchParams(location.search).get('pc') || '';
-    if (/^\d{2,5}$/.test(prova)) return 'http://127.0.0.1:' + prova;
-    if (['localhost', '127.0.0.1'].includes(location.hostname)) return '';
-    return window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform() ? 'http://127.0.0.1:8420' : null;
+    const chiesto = new URLSearchParams(location.search).get('pc') || '', porta = p => /^\d{2,5}$/.test(p) ? 'http://127.0.0.1:' + p : null;
+    if (['localhost', '127.0.0.1'].includes(location.hostname)) return porta(chiesto) || '';
+    if (window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()) return porta(chiesto) || 'http://127.0.0.1:8420';
+    let ricordo = null;
+    try {
+      if (porta(chiesto)) localStorage.setItem('voce-pc', chiesto);
+      else if (chiesto) localStorage.removeItem('voce-pc');
+      ricordo = localStorage.getItem('voce-pc');
+    } catch (e) { ricordo = porta(chiesto) && chiesto; }
+    return porta(ricordo || '');
   })();
   const posta = (via, d) => fetch(PC + via, { method: 'POST', body: JSON.stringify(d) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
   const registra = testo => { posta('/registro', { testo }).catch(() => {}); };
